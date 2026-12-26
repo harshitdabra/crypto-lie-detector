@@ -59,6 +59,19 @@ class Settings:
             return None
         return url
 
+    def tvl_api_url(self) -> str | None:
+        """Base address of a free TVL data service, from TVL_API_URL. Only https is accepted."""
+        url = os.environ.get("TVL_API_URL", "").strip().rstrip("/")
+        return url if url.startswith("https://") else None
+
+    def explorer_url_for(self, chain: str, address: str) -> str | None:
+        """Evidence link for an address, from EXPLORER_URL_<CHAIN> holding {address}."""
+        key = "EXPLORER_URL_" + chain.upper().replace("-", "_")
+        template = os.environ.get(key, "").strip()
+        if not template.startswith("https://") or "{address}" not in template:
+            return None
+        return template.replace("{address}", address)
+
 
 def load_settings() -> Settings:
     match_max = _float("VERDICT_MATCH_MAX_PCT", 10.0)

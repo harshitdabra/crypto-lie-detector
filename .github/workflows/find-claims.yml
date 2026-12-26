@@ -1,0 +1,63 @@
+name: Find claims
+
+# Finds new testable claims, measures them and adds them to the review queue.
+# Nothing is published by this job unless you already approved it and the
+# project's reply window has ended. Logs show counts only.
+
+on:
+  schedule:
+    - cron: "15 5 * * *"  # every day at 05:15 UTC (09:15 in Dubai)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (measure but don't save anything)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: find-claims
+  cancel-in-progress: false
+
+jobs:
+  find:
+    name: Find and queue claims
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Run
+        env:
+          CLD_API_URL: ${{ secrets.CLD_API_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          CLAIM_FEEDS: ${{ secrets.CLAIM_FEEDS }}
+          TOKEN_LIST_URLS: ${{ secrets.TOKEN_LIST_URLS }}
+          TVL_API_URL: ${{ secrets.TVL_API_URL }}
+          RPC_URL_ETHEREUM: ${{ secrets.RPC_URL_ETHEREUM }}
+          RPC_URL_BSC: ${{ secrets.RPC_URL_BSC }}
+          RPC_URL_BASE: ${{ secrets.RPC_URL_BASE }}
+          RPC_URL_ARBITRUM: ${{ secrets.RPC_URL_ARBITRUM }}
+          RPC_URL_POLYGON: ${{ secrets.RPC_URL_POLYGON }}
+          RPC_URL_SOLANA: ${{ secrets.RPC_URL_SOLANA }}
+          RPC_URL_TRON: ${{ secrets.RPC_URL_TRON }}
+          EXPLORER_URL_ETHEREUM: ${{ secrets.EXPLORER_URL_ETHEREUM }}
+          EXPLORER_URL_SOLANA: ${{ secrets.EXPLORER_URL_SOLANA }}
+          EXPLORER_URL_TRON: ${{ secrets.EXPLORER_URL_TRON }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: |
+          if [ "$DRY_RUN" = "1" ]; then
+            python scripts/auto_run.py --dry-run
+          else
+            python scripts/auto_run.py
+          fi

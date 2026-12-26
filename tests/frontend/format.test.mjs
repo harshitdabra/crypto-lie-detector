@@ -63,3 +63,11 @@ test("slugs", () => {
   assert.ok(!isValidSlug("a--b"));
   assert.ok(!isValidSlug("a".repeat(81)));
 });
+
+test("formatClaimed shows floors and ceilings", async () => {
+  const { formatClaimed } = await import("../../public/assets/format.js");
+  assert.equal(formatClaimed(1000, "at_least"), "At least 1,000");
+  assert.equal(formatClaimed(1000, "at_most"), "At most 1,000");
+  assert.equal(formatClaimed(1000, "about"), "1,000");
+  assert.equal(formatClaimed(null, "about"), "Not given");
+});

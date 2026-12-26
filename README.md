@@ -26,6 +26,19 @@ Then open http://127.0.0.1:8000.
 
 Settings are in `.env.example`. Adding and approving claims is done with `scripts/admin.py`, and the commands are listed at the top of that file.
 
+## Automatic checks
+
+A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured on-chain (supply, hard caps, total burns, treasury holdings, TVL), measures them and adds them to the review queue. Nothing goes public until I approve it on `/admin.html`, and never before the project's reply window ends.
+
+Projects with published treasury or burn addresses can be listed in `data/watchlist.json`:
+
+```json
+{"projects": [{"name": "Example", "symbol": "EXM", "chain": "ethereum", "token": "0x...",
+  "aliases": ["Example Labs"], "treasury": ["0x..."], "burn": ["0x..."], "tvl_ref": "example"}]}
+```
+
+Try it locally without saving anything: `python scripts/auto_run.py --dry-run --show`.
+
 ## Test it
 
 The second command needs Node 20+.

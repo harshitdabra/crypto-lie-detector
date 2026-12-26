@@ -10,6 +10,8 @@ PARTLY_MATCHES = "partly_matches"
 DOES_NOT_MATCH = "does_not_match"
 CANNOT_VERIFY = "cannot_verify"
 
+BOUNDS = ("about", "at_least", "at_most")
+
 VERDICTS = (MATCHES, PARTLY_MATCHES, DOES_NOT_MATCH, CANNOT_VERIFY)
 
 VERDICT_LABELS = {
@@ -45,6 +47,7 @@ def compute_verdict(
     match_max_pct: float,
     partly_max_pct: float,
     force_cannot_verify: bool = False,
+    bound: str = "about",
 ) -> VerdictResult:
     """Pick the verdict for a claim.
 
@@ -53,12 +56,22 @@ def compute_verdict(
     Above partly_max_pct           -> doesn't match
     Missing data or claimed is 0   -> can't verify
     The limits are inclusive: exactly 10.0% is still a match.
+
+    bound gives the fairest reading of words around the number:
+    "at_least" ("over 1M holders") counts any measured value at or above the
+    claim as a 0% gap, and "at_most" ("capped at 21M") does the same at or below.
     """
     if not (0 <= match_max_pct < partly_max_pct):
         raise ValueError("match limit must be at least 0 and below the partly limit")
     if force_cannot_verify or claimed is None or measured is None:
         return VerdictResult(CANNOT_VERIFY, None)
+    if bound not in BOUNDS:
+        raise ValueError("bound must be about, at_least or at_most")
     gap = deviation_pct(claimed, measured)
+    if gap is not None and (
+        (bound == "at_least" and measured >= claimed) or (bound == "at_most" and measured <= claimed)
+    ):
+        gap = 0.0
     if gap is None:
         return VerdictResult(CANNOT_VERIFY, None)
     gap = round(gap, 4)

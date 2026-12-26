@@ -10,10 +10,15 @@ CREATE TABLE IF NOT EXISTS claims (
     source_url       TEXT NOT NULL,
     claim_date       TEXT NOT NULL,                 -- YYYY-MM-DD, the day the project made the claim
     metric           TEXT NOT NULL DEFAULT 'manual'
-                     CHECK (metric IN ('manual', 'erc20_total_supply', 'erc20_balance')),
+                     CONSTRAINT claims_metric_check CHECK (metric IN (
+                         'manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap',
+                         'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd')),
+    metric_ref       TEXT,                          -- extra reference for a metric, for example a protocol name for TVL
     metric_label     TEXT NOT NULL,                 -- plain words, for example "Tokens held in treasury"
     metric_unit      TEXT NOT NULL DEFAULT '',
     claimed_value    DOUBLE PRECISION,
+    claim_bound      TEXT NOT NULL DEFAULT 'about'  -- 'at_least' for "over X", 'at_most' for "capped at X"
+                     CHECK (claim_bound IN ('about', 'at_least', 'at_most')),
     chain            TEXT NOT NULL,
     token_address    TEXT,
     holder_address   TEXT,
@@ -33,6 +38,9 @@ CREATE TABLE IF NOT EXISTS claims (
     reply_deadline   TEXT,
     project_reply    TEXT NOT NULL DEFAULT '',
     approved         BOOLEAN NOT NULL DEFAULT FALSE,
+    preapproved      BOOLEAN NOT NULL DEFAULT FALSE, -- approved by the reviewer, goes public when the reply window ends
+    rejected         BOOLEAN NOT NULL DEFAULT FALSE, -- kept so the automatic finder never adds it again
+    origin           TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'auto')),
     approved_at      TEXT,
     is_demo          BOOLEAN NOT NULL DEFAULT FALSE,
     created_at       TEXT NOT NULL,

@@ -43,9 +43,10 @@ def test_no_em_dashes_anywhere():
 
 
 def test_no_provider_names_in_public_files():
-    targets = [os.path.join(ROOT, "README.md")]
-    for root, _, names in os.walk(os.path.join(ROOT, "public")):
-        targets += [os.path.join(root, n) for n in names]
+    targets = [os.path.join(ROOT, p) for p in ("README.md", ".env.example", ".github/workflows/find-claims.yml")]
+    for folder in ("public", "data", os.path.join("backend", "finder"), os.path.join("backend", "measure")):
+        for root, _, names in os.walk(os.path.join(ROOT, folder)):
+            targets += [os.path.join(root, n) for n in names if not n.endswith(".pyc")]
     for path in targets:
         text = open(path, encoding="utf-8").read()
         assert not names_provider(text), f"provider named in {path}"
@@ -88,3 +89,10 @@ def test_env_example_has_no_real_values():
     for line in text.splitlines():
         if line.startswith("ADMIN_TOKEN="):
             assert line.strip() == "ADMIN_TOKEN="
+
+
+def test_finder_job_is_read_only_on_github():
+    text = open(os.path.join(ROOT, ".github", "workflows", "find-claims.yml"), encoding="utf-8").read()
+    assert "permissions:\n  contents: read" in text
+    assert "persist-credentials: false" in text
+    assert "--show" not in text  # drafts never go into public logs

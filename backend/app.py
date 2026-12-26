@@ -25,6 +25,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .config import Settings, load_settings
 from .db import Database
 from .measure import evm
+from .measure.dispatch import NotMeasurable, Readers, measure
+from .net import GetBytes, get_bytes
 from .models import ClaimCreate, ClaimUpdate, ContactRequest
 from .repository import ClaimRepository, Conflict, NotFound, RuleError
 from .security import (
@@ -127,12 +129,13 @@ def create_app(
     db: Database | None = None,
     transport: evm.Transport | None = None,
     limiter: RateLimiter | None = None,
+    http_getter: GetBytes | None = None,
 ) -> Starlette:
     settings = settings or load_settings()
     db = db or Database(settings.database_url)
     repo = ClaimRepository(db, settings)
     limiter = limiter or RateLimiter()
-    rpc_transport = transport or evm._http_transport
+    readers = Readers(rpc=transport or evm._http_transport, http=http_getter or get_bytes)
 
     # -- helpers -----------------------------------------------------------
     def require_admin(request: Request) -> JSONResponse | None:
@@ -268,19 +271,32 @@ def create_app(
     async def admin_measure(request: Request) -> Response:
         cid = claim_id_of(request)
         claim = repo.get(cid)
-        if claim["metric"] == "manual":
-            raise _BadRequest("this claim uses a manual metric; send measured_value with an edit instead")
-        url = settings.rpc_url_for(claim["chain"])
-        if url is None:
-            raise _BadRequest(f"no RPC endpoint is set for chain '{claim['chain']}'")
-        timeout = settings.rpc_timeout_seconds
-        if claim["metric"] == "erc20_total_supply":
-            value = await run_in_threadpool(evm.read_total_supply, url, claim["token_address"], timeout, rpc_transport)
-        else:
-            value = await run_in_threadpool(
-                evm.read_balance, url, claim["token_address"], claim["holder_address"], timeout, rpc_transport
-            )
+        try:
+            value = await run_in_threadpool(measure, claim, settings, readers)
+        except NotMeasurable as exc:
+            raise _BadRequest(str(exc)) from exc
         return JSONResponse(repo.record_measurement(cid, value))
+
+    @admin_route
+    async def admin_preapprove(request: Request) -> Response:
+        return JSONResponse(repo.preapprove(claim_id_of(request)))
+
+    @admin_route
+    async def admin_reject(request: Request) -> Response:
+        return JSONResponse(repo.reject(claim_id_of(request)))
+
+    @admin_route
+    async def admin_restore(request: Request) -> Response:
+        return JSONResponse(repo.restore(claim_id_of(request)))
+
+    @admin_route
+    async def admin_publish_due(request: Request) -> Response:
+        return JSONResponse({"published": repo.publish_due()})
+
+    @admin_route
+    async def admin_schema(request: Request) -> Response:
+        await run_in_threadpool(db.init_schema)
+        return JSONResponse({"ok": True})
 
     @admin_route
     async def admin_approve(request: Request) -> Response:
@@ -314,6 +330,11 @@ def create_app(
         Route("/api/admin/claims/{claim_id:int}/measure", admin_measure, methods=["POST"]),
         Route("/api/admin/claims/{claim_id:int}/approve", admin_approve, methods=["POST"]),
         Route("/api/admin/claims/{claim_id:int}/unapprove", admin_unapprove, methods=["POST"]),
+        Route("/api/admin/claims/{claim_id:int}/preapprove", admin_preapprove, methods=["POST"]),
+        Route("/api/admin/claims/{claim_id:int}/reject", admin_reject, methods=["POST"]),
+        Route("/api/admin/claims/{claim_id:int}/restore", admin_restore, methods=["POST"]),
+        Route("/api/admin/publish-due", admin_publish_due, methods=["POST"]),
+        Route("/api/admin/schema", admin_schema, methods=["POST"]),
     ]
     app = Starlette(
         debug=False,

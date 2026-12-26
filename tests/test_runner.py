@@ -1,0 +1,136 @@
+"""A whole finder run against the real app, with feeds and chains faked."""
+
+import io
+import json
+import urllib.error
+from datetime import datetime, timezone
+
+import pytest
+
+from backend.finder.runner import AdminApi, ApiError, run
+from backend.measure import evm
+from backend.measure.dispatch import Readers
+from tests.conftest import ADMIN_TOKEN
+
+NOW = datetime(2026, 12, 27, 6, 0, tzinfo=timezone.utc)
+TOKEN = "0x" + "1" * 40
+
+FEED = f"""<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Example Labs update</title><link>https://news.example/exm</link>
+<description>Example Labs said its total supply is 1,000,000 EXM. A trader moved funds.</description>
+<pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Other news</title><link>https://news.example/zzz</link>
+<description>Total supply of 5 million ZZZ, the team said.</description>
+<pubDate>Sat, 26 Dec 2026 11:00:00 GMT</pubDate></item>
+</channel></rss>""".encode()
+
+
+class Resp:
+    def __init__(self, status, body):
+        self.status, self._body = status, body
+
+    def read(self, n=-1):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def opener_for(client):
+    def opener(req, timeout):
+        path = req.full_url.replace("https://site.example", "")
+        headers = dict(req.header_items())
+        resp = client.request(req.get_method(), path, content=req.data, headers=headers)
+        if resp.status_code >= 400:
+            raise urllib.error.HTTPError(req.full_url, resp.status_code, "err", {}, io.BytesIO(resp.content))
+        return Resp(resp.status_code, resp.content)
+    return opener
+
+
+def rpc(url, payload, timeout):
+    data = payload["params"][0]["data"]
+    if data.startswith(evm.SEL_TOTAL_SUPPLY):
+        return {"result": hex(1_020_000 * 10**18)}
+    if data.startswith(evm.SEL_DECIMALS):
+        return {"result": hex(18)}
+    return {"error": {}}
+
+
+@pytest.fixture
+def watchlist(tmp_path):
+    p = tmp_path / "w.json"
+    p.write_text(json.dumps({"projects": [{"name": "Example Labs", "symbol": "EXM", "chain": "ethereum", "token": TOKEN}]}))
+    return p
+
+
+def do_run(api, watchlist, settings):
+    return run(
+        settings=settings, api=api, readers=Readers(rpc=rpc, http=lambda url, t, m: FEED),
+        feeds=["https://feeds.example/rss"], token_lists=[], watchlist_path=watchlist, now=NOW,
+    )
+
+
+def test_full_run_queues_without_publishing(client, auth, watchlist, settings, monkeypatch):
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    report = do_run(api, watchlist, settings)
+    assert report.errors == []
+    assert (report.items, report.candidates, report.stored) == (2, 2, 1)
+    assert report.skipped["project or token not clear"] == 1
+    items = client.get("/api/admin/claims", headers=auth).json()["items"]
+    assert len(items) == 1
+    c = items[0]
+    assert c["origin"] == "auto" and c["verdict"] == "matches" and c["approved"] is False
+    assert c["reply_status"] == "not_contacted" and c["measured_value"] == 1_020_000
+    assert client.get("/api/claims").json()["items"] == []
+
+    # a second run finds the same story and adds nothing
+    again = do_run(api, watchlist, settings)
+    assert again.stored == 0 and again.already_known == 1
+
+    # report lines are counts only: no project names, numbers from the claim, or links
+    text = "\n".join(again.lines())
+    for secret in ("Example", "EXM", "news.example", "1,000,000"):
+        assert secret not in text
+
+
+def test_dry_run_needs_no_site(watchlist, settings, monkeypatch):
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    report = do_run(None, watchlist, settings)
+    assert report.stored == 1 and report.drafts[0]["project_name"] == "Example Labs"
+
+
+def test_run_stops_when_site_refuses(client, watchlist, settings):
+    api = AdminApi("https://site.example", "x" * 40, pause=0, opener=opener_for(client))
+    report = do_run(api, watchlist, settings)
+    assert report.errors and report.stored == 0
+
+
+def test_admin_api_rules():
+    with pytest.raises(ApiError):
+        AdminApi("http://site.example", ADMIN_TOKEN)
+    with pytest.raises(ApiError):
+        AdminApi("https://site.example", "short")
+    AdminApi("http://127.0.0.1:8000", ADMIN_TOKEN)
+
+
+def test_script_never_prints_drafts_on_github(monkeypatch, capsys):
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "auto_run.py")
+    monkeypatch.syspath_prepend(os.path.dirname(path))
+    spec = importlib.util.spec_from_file_location("auto_run", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("CLAIM_FEEDS", "")
+    monkeypatch.setattr(mod, "run", lambda api=None: type("R", (), {
+        "lines": lambda self: ["counts"], "drafts": [{"project_name": "Hidden"}], "errors": []})())
+    assert mod.main(["--dry-run", "--show"]) == 0
+    out = capsys.readouterr().out
+    assert "Hidden" not in out and "counts" in out
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    assert mod.main([]) == 2

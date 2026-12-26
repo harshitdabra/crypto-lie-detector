@@ -18,6 +18,7 @@ MAX_RESPONSE_BYTES = 65_536
 SEL_TOTAL_SUPPLY = "0x18160ddd"
 SEL_DECIMALS = "0x313ce567"
 SEL_BALANCE_OF = "0x70a08231"
+SEL_CAP = "0x355274ea"
 
 
 class MeasureError(Exception):
@@ -90,3 +91,24 @@ def read_balance(
     data = SEL_BALANCE_OF + holder[2:].rjust(64, "0")
     raw = _eth_call(url, token, data, timeout, transport)
     return raw / (10 ** _decimals(url, token, timeout, transport))
+
+
+def read_cap(url: str, token: str, timeout: float = 10.0, transport: Transport = _http_transport) -> float:
+    """cap() on tokens that have a hard maximum. Fails on tokens without it."""
+    token = _check_address(token)
+    raw = _eth_call(url, token, SEL_CAP, timeout, transport)
+    return raw / (10 ** _decimals(url, token, timeout, transport))
+
+
+def read_native_balance(
+    url: str, holder: str, decimals: int = 18, timeout: float = 10.0, transport: Transport = _http_transport
+) -> float:
+    holder = _check_address(holder)
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [holder, "latest"]}
+    reply = transport(url, payload, timeout)
+    if not isinstance(reply, dict) or "error" in reply:
+        raise MeasureError("RPC returned an error")
+    result = reply.get("result")
+    if not isinstance(result, str) or not re.fullmatch(r"0x[0-9a-fA-F]{1,64}", result):
+        raise MeasureError("unexpected RPC result")
+    return int(result, 16) / (10 ** decimals)

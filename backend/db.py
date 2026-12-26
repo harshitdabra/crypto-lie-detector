@@ -100,14 +100,44 @@ class Database:
         return sql
 
     def init_schema(self) -> None:
+        """Create tables if missing, then bring an older table up to date. Safe to run again."""
         sql = self.schema_sql()
         statements = [s.strip() for s in _strip_comments(sql).split(";") if s.strip()]
         with self.connect() as conn:
             for statement in statements:
-                if self.kind == "postgres":
-                    conn.execute(statement)
-                else:
-                    conn.execute(statement)
+                conn.execute(statement)
+            self._migrate(conn)
+
+    # Columns added after the first release. Fixed text only, never user input.
+    _ADDED_COLUMNS = (
+        ("metric_ref", "TEXT"),
+        ("claim_bound", "TEXT NOT NULL DEFAULT 'about'"),
+        ("preapproved", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("rejected", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("origin", "TEXT NOT NULL DEFAULT 'manual'"),
+    )
+    _METRIC_CHECK = (
+        "CHECK (metric IN ('manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap', "
+        "'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd'))"
+    )
+
+    def _migrate(self, conn: Any) -> None:
+        if self.kind == "postgres":
+            for name, ddl in self._ADDED_COLUMNS:
+                conn.execute(f"ALTER TABLE claims ADD COLUMN IF NOT EXISTS {name} {ddl}")
+            row = conn.execute(
+                "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'claims_metric_check'"
+            ).fetchone()
+            if row is None or "tvl_usd" not in row["def"]:
+                conn.execute("ALTER TABLE claims DROP CONSTRAINT IF EXISTS claims_metric_check")
+                conn.execute(f"ALTER TABLE claims ADD CONSTRAINT claims_metric_check {self._METRIC_CHECK}")
+        else:
+            have = {r[1] for r in conn.execute("PRAGMA table_info(claims)").fetchall()}
+            for name, ddl in self._ADDED_COLUMNS:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE claims ADD COLUMN {name} {ddl}")
+            # SQLite can't change a CHECK in place. An old local database keeps the old
+            # metric list; delete local.db and run init_db.py again to get the new one.
 
 
 def _strip_comments(sql: str) -> str:

@@ -22,19 +22,19 @@ EDITABLE_COLUMNS = (
     "metric_label", "metric_unit", "claimed_value", "chain", "token_address",
     "holder_address", "method", "measured_value", "force_cannot_verify",
     "confidence", "verdict_summary", "evidence_links", "reply_status",
-    "project_reply",
+    "project_reply", "claim_bound", "metric_ref",
 )
 
 PUBLIC_COLUMNS = (
     "slug", "project_name", "claim_quote", "source_url", "claim_date",
-    "metric_label", "metric_unit", "claimed_value", "chain", "token_address",
+    "metric_label", "metric_unit", "claimed_value", "claim_bound", "chain", "token_address",
     "holder_address", "method", "measured_value", "measured_at", "verdict",
     "deviation_pct", "confidence", "verdict_summary", "evidence_links",
     "reply_status", "contacted_on", "reply_deadline", "project_reply",
     "approved_at", "is_demo",
 )
 
-BOOL_COLUMNS = ("approved", "is_demo", "force_cannot_verify")
+BOOL_COLUMNS = ("approved", "is_demo", "force_cannot_verify", "preapproved", "rejected")
 
 
 class NotFound(Exception):
@@ -132,16 +132,22 @@ class ClaimRepository:
         values["verdict_summary"] = values["verdict_summary"] or ""
         values["project_reply"] = values["project_reply"] or ""
         values["force_cannot_verify"] = bool(values["force_cannot_verify"])
+        values["claim_bound"] = values["claim_bound"] or "about"
         values["evidence_links"] = json.dumps(values["evidence_links"] or [])
         if values["reply_status"] in (None, "awaiting_reply"):
             values["reply_status"] = "not_contacted"
-        verdict = self._verdict(values["claimed_value"], values["measured_value"], values["force_cannot_verify"])
+        verdict = self._verdict(
+            values["claimed_value"], values["measured_value"], values["force_cannot_verify"], values["claim_bound"]
+        )
         stamp = now_iso()
         values.update(
             verdict=verdict.verdict,
             deviation_pct=verdict.deviation_pct,
             measured_at=stamp if values["measured_value"] is not None else None,
             approved=False,
+            preapproved=False,
+            rejected=False,
+            origin=data.get("origin") or "manual",
             is_demo=bool(data.get("is_demo", False)),
             created_at=stamp,
             updated_at=stamp,
@@ -154,7 +160,7 @@ class ClaimRepository:
         with self.db.transaction() as conn:
             row = self.db.run(conn, sql, values).fetchone()
             claim_id = int(row["id"] if not isinstance(row, tuple) else row[0])
-            self._log(conn, claim_id, "created", "")
+            self._log(conn, claim_id, "created", "found automatically" if values["origin"] == "auto" else "")
         return self.get(claim_id)
 
     def update(self, claim_id: int, changes: dict[str, Any]) -> dict[str, Any]:
@@ -173,7 +179,13 @@ class ClaimRepository:
             changes = {**changes, "contacted_on": None, "reply_deadline": None}
 
         merged = {**current, **changes}
-        check_metric_targets(merged["metric"], merged.get("token_address"), merged.get("holder_address"))
+        if "claim_bound" in changes and changes["claim_bound"] is None:
+            changes = {**changes, "claim_bound": "about"}
+            merged["claim_bound"] = "about"
+        check_metric_targets(
+            merged["metric"], merged.get("token_address"), merged.get("holder_address"),
+            merged.get("chain"), merged.get("metric_ref"),
+        )
 
         values = dict(changes)
         if "evidence_links" in values:
@@ -181,17 +193,19 @@ class ClaimRepository:
         if "measured_value" in values:
             values["measured_at"] = now_iso() if values["measured_value"] is not None else None
         verdict = self._verdict(
-            merged.get("claimed_value"), merged.get("measured_value"), bool(merged.get("force_cannot_verify"))
+            merged.get("claimed_value"), merged.get("measured_value"), bool(merged.get("force_cannot_verify")),
+            merged.get("claim_bound") or "about",
         )
         values.update(
             verdict=verdict.verdict,
             deviation_pct=verdict.deviation_pct,
             approved=False,
             approved_at=None,
+            preapproved=False,
             updated_at=now_iso(),
         )
         allowed = set(EDITABLE_COLUMNS) | {
-            "verdict", "deviation_pct", "approved", "approved_at", "updated_at",
+            "verdict", "deviation_pct", "approved", "approved_at", "updated_at", "preapproved",
             "measured_at", "contacted_on", "reply_deadline",
         }
         bad = set(values) - allowed
@@ -204,6 +218,8 @@ class ClaimRepository:
             self._log(conn, claim_id, "edited", detail)
             if current["approved"]:
                 self._log(conn, claim_id, "unpublished", "edited after approval, needs a new review")
+            elif current.get("preapproved"):
+                self._log(conn, claim_id, "approval cleared", "edited after approval, needs a new review")
         return self.get(claim_id)
 
     def record_measurement(self, claim_id: int, value: float) -> dict[str, Any]:
@@ -219,7 +235,7 @@ class ClaimRepository:
             self.db.run(
                 conn,
                 "UPDATE claims SET reply_status = :status, contacted_on = :on, reply_deadline = :deadline, "
-                "approved = :no, approved_at = NULL, updated_at = :now WHERE id = :id",
+                "approved = :no, approved_at = NULL, preapproved = :no, updated_at = :now WHERE id = :id",
                 {
                     "status": "awaiting_reply",
                     "on": contacted_on.isoformat(),
@@ -247,8 +263,8 @@ class ClaimRepository:
             self.db.run(
                 conn,
                 "UPDATE claims SET approved = :yes, approved_at = :now, reply_status = :status, "
-                "updated_at = :now WHERE id = :id",
-                {"yes": True, "now": now_iso(), "status": status, "id": claim_id},
+                "preapproved = :no, updated_at = :now WHERE id = :id",
+                {"yes": True, "no": False, "now": now_iso(), "status": status, "id": claim_id},
             )
             self._log(conn, claim_id, "approved", "")
         return self.get(claim_id)
@@ -258,11 +274,84 @@ class ClaimRepository:
         with self.db.transaction() as conn:
             self.db.run(
                 conn,
-                "UPDATE claims SET approved = :no, approved_at = NULL, updated_at = :now WHERE id = :id",
+                "UPDATE claims SET approved = :no, approved_at = NULL, preapproved = :no, updated_at = :now "
+                "WHERE id = :id",
                 {"no": False, "now": now_iso(), "id": claim_id},
             )
             self._log(conn, claim_id, "unpublished", "")
         return self.get(claim_id)
+
+    def preapprove(self, claim_id: int, today: date | None = None) -> dict[str, Any]:
+        """The one review step: approve the verdict now, publish when the reply window ends.
+
+        If the project has not been contacted yet, this records today as the contact
+        day and starts the reply window. If every rule is already met, it publishes now.
+        """
+        claim = self.get(claim_id)
+        today = today or date.today()
+        if claim.get("rejected"):
+            raise RuleError(["this claim was rejected; restore it before approving"])
+        if claim["approved"]:
+            return claim
+        waiting = (
+            "contact the project first and give it the reply window",
+            f"the project can reply until {claim.get('reply_deadline')}",
+        )
+        problems = [p for p in approval_problems(claim, today) if p not in waiting]
+        if problems:
+            raise RuleError(problems)
+        if not approval_problems(claim, today):
+            return self.approve(claim_id, today)
+        if claim["reply_status"] == "not_contacted":
+            claim = self.mark_contacted(claim_id, today)
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "UPDATE claims SET preapproved = :yes, updated_at = :now WHERE id = :id",
+                {"yes": True, "now": now_iso(), "id": claim_id},
+            )
+            self._log(conn, claim_id, "approved", f"goes public after {claim.get('reply_deadline')} unless the project replies")
+        return self.get(claim_id)
+
+    def reject(self, claim_id: int) -> dict[str, Any]:
+        claim = self.get(claim_id)
+        if claim["approved"]:
+            raise RuleError(["unpublish the claim before rejecting it"])
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "UPDATE claims SET rejected = :yes, preapproved = :no, updated_at = :now WHERE id = :id",
+                {"yes": True, "no": False, "now": now_iso(), "id": claim_id},
+            )
+            self._log(conn, claim_id, "rejected", "")
+        return self.get(claim_id)
+
+    def restore(self, claim_id: int) -> dict[str, Any]:
+        self.get(claim_id)
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "UPDATE claims SET rejected = :no, updated_at = :now WHERE id = :id",
+                {"no": False, "now": now_iso(), "id": claim_id},
+            )
+            self._log(conn, claim_id, "restored", "")
+        return self.get(claim_id)
+
+    def publish_due(self, today: date | None = None) -> list[str]:
+        """Publish every approved claim whose reply window has ended. Returns their slugs."""
+        today = today or date.today()
+        rows = self.db.fetch_all(
+            "SELECT id FROM claims WHERE preapproved = :yes AND approved = :no AND rejected = :no "
+            "AND reply_status = :status ORDER BY id",
+            {"yes": True, "no": False, "status": "awaiting_reply"},
+        )
+        published = []
+        for row in rows:
+            try:
+                published.append(self.approve(int(row["id"]), today)["slug"])
+            except RuleError:
+                continue  # window still open, or something changed; it stays in the queue
+        return published
 
     def delete_draft(self, claim_id: int) -> None:
         claim = self.get(claim_id)
@@ -273,9 +362,9 @@ class ClaimRepository:
             self._log(conn, claim_id, "deleted", "")
 
     # -- helpers -----------------------------------------------------------
-    def _verdict(self, claimed, measured, force):
+    def _verdict(self, claimed, measured, force, bound="about"):
         return compute_verdict(
-            claimed, measured, self.settings.match_max_pct, self.settings.partly_max_pct, force
+            claimed, measured, self.settings.match_max_pct, self.settings.partly_max_pct, force, bound
         )
 
     def _slug_taken(self, slug: str) -> bool:
@@ -299,6 +388,8 @@ def _as_date(value: Any) -> date | None:
 def approval_problems(claim: dict[str, Any], today: date) -> list[str]:
     """Everything that must be true before a verdict can go public."""
     problems: list[str] = []
+    if claim.get("rejected"):
+        problems.append("this claim was rejected")
     if claim["verdict"] != CANNOT_VERIFY and claim.get("measured_value") is None:
         problems.append("measured value is missing")
     if claim["verdict"] == CANNOT_VERIFY and not claim.get("force_cannot_verify") and claim.get("measured_value") is None:

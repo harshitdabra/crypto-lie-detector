@@ -46,6 +46,13 @@ export function formatNumber(value) {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value);
 }
 
+// "at least 1,000" for claims worded "over 1,000", "at most" for "capped at".
+export function formatClaimed(value, bound) {
+  const prefix = bound === "at_least" ? "At least " : bound === "at_most" ? "At most " : "";
+  const text = formatNumber(value);
+  return text === "Not measured" ? "Not given" : prefix + text;
+}
+
 export function formatPct(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "Not available";
   return `${value.toFixed(1)}%`;

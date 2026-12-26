@@ -15,8 +15,16 @@ from .wording import check_wording
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 CHAIN_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
+TRON_ADDRESS_RE = re.compile(r"^T[1-9A-HJ-NP-Za-km-z]{33}$")
+SOLANA_ADDRESS_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+METRIC_REF_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,79}$")
 
-Metric = Literal["manual", "erc20_total_supply", "erc20_balance"]
+Metric = Literal[
+    "manual", "erc20_total_supply", "erc20_balance", "erc20_cap",
+    "native_balance", "spl_total_supply", "spl_balance", "tvl_usd",
+]
+Bound = Literal["about", "at_least", "at_most"]
+Origin = Literal["manual", "auto"]
 Confidence = Literal["high", "medium", "low"]
 ReplyStatus = Literal["not_contacted", "awaiting_reply", "replied", "no_reply"]
 
@@ -66,6 +74,8 @@ class ClaimFields(_Strict):
     metric_label: str | None = Field(default=None, min_length=1, max_length=120)
     metric_unit: str | None = Field(default=None, max_length=40)
     claimed_value: float | None = None
+    claim_bound: Bound | None = None
+    metric_ref: str | None = None
     chain: str | None = Field(default=None, min_length=2, max_length=32)
     token_address: str | None = None
     holder_address: str | None = None
@@ -117,9 +127,20 @@ class ClaimFields(_Strict):
     def _address(cls, v: str | None) -> str | None:
         if v is None or v == "":
             return None
-        if not ADDRESS_RE.match(v):
-            raise ValueError("address must be 0x followed by 40 hex characters")
-        return v.lower()
+        if ADDRESS_RE.match(v):
+            return v.lower()
+        if TRON_ADDRESS_RE.match(v) or SOLANA_ADDRESS_RE.match(v):
+            return v  # base58 addresses are case sensitive
+        raise ValueError("address must be 0x followed by 40 hex characters, or a Tron or Solana address")
+
+    @field_validator("metric_ref")
+    @classmethod
+    def _ref(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not METRIC_REF_RE.match(v):
+            raise ValueError("metric_ref may use lower-case letters, numbers, dots and hyphens")
+        return v
 
     @field_validator("claimed_value", "measured_value")
     @classmethod
@@ -146,6 +167,7 @@ class ClaimFields(_Strict):
 
 
 class ClaimCreate(ClaimFields):
+    origin: Origin = "manual"
     slug: str = Field(min_length=3, max_length=80)
     project_name: str = Field(min_length=1, max_length=120)
     claim_quote: str = Field(min_length=1, max_length=2000)
@@ -156,7 +178,9 @@ class ClaimCreate(ClaimFields):
 
     @model_validator(mode="after")
     def _metric_needs(self) -> "ClaimCreate":
-        _check_metric_targets(self.metric or "manual", self.token_address, self.holder_address)
+        _check_metric_targets(
+            self.metric or "manual", self.token_address, self.holder_address, self.chain, self.metric_ref
+        )
         return self
 
 
@@ -173,11 +197,40 @@ class ContactRequest(_Strict):
         return validate_iso_date(v) if v is not None else None
 
 
-def _check_metric_targets(metric: str, token: str | None, holder: str | None) -> None:
-    if metric in ("erc20_total_supply", "erc20_balance") and not token:
+NEEDS_TOKEN = ("erc20_total_supply", "erc20_balance", "erc20_cap", "spl_total_supply", "spl_balance")
+NEEDS_HOLDER = ("erc20_balance", "spl_balance", "native_balance")
+SOLANA_METRICS = ("spl_total_supply", "spl_balance")
+
+
+def address_fits_chain(address: str, chain: str) -> bool:
+    if chain == "solana":
+        return bool(SOLANA_ADDRESS_RE.match(address)) and not address.startswith("0x")
+    if chain == "tron":
+        return bool(TRON_ADDRESS_RE.match(address) or ADDRESS_RE.match(address))
+    return bool(ADDRESS_RE.match(address))
+
+
+def _check_metric_targets(
+    metric: str,
+    token: str | None,
+    holder: str | None,
+    chain: str | None = None,
+    metric_ref: str | None = None,
+) -> None:
+    if metric in NEEDS_TOKEN and not token:
         raise ValueError("token_address is needed for this metric")
-    if metric == "erc20_balance" and not holder:
-        raise ValueError("holder_address is needed for erc20_balance")
+    if metric in NEEDS_HOLDER and not holder:
+        raise ValueError(f"holder_address is needed for {metric}")
+    if metric == "tvl_usd" and not metric_ref:
+        raise ValueError("metric_ref (the protocol name used by the TVL service) is needed for tvl_usd")
+    if metric in SOLANA_METRICS and chain is not None and chain != "solana":
+        raise ValueError(f"{metric} only works on chain 'solana'")
+    if metric.startswith("erc20_") and chain == "solana":
+        raise ValueError("use spl_total_supply or spl_balance on Solana")
+    if chain is not None:
+        for name, addr in (("token_address", token), ("holder_address", holder)):
+            if addr and not address_fits_chain(addr, chain):
+                raise ValueError(f"{name} is not a valid address for chain '{chain}'")
 
 
 check_metric_targets = _check_metric_targets
