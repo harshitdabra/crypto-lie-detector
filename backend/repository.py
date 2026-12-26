@@ -1,0 +1,322 @@
+"""Claim storage and the rules around approval.
+
+All SQL here uses :name placeholders. Column names are only ever taken from
+the fixed EDITABLE_COLUMNS list below, never from user input.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timezone
+from typing import Any
+
+from .config import Settings
+from .db import Database
+from .models import check_metric_targets
+from .verdict import CANNOT_VERIFY, VERDICT_LABELS, compute_verdict
+from .wording import find_blocked_words
+from .workdays import add_working_days, reply_window_open
+
+EDITABLE_COLUMNS = (
+    "slug", "project_name", "claim_quote", "source_url", "claim_date", "metric",
+    "metric_label", "metric_unit", "claimed_value", "chain", "token_address",
+    "holder_address", "method", "measured_value", "force_cannot_verify",
+    "confidence", "verdict_summary", "evidence_links", "reply_status",
+    "project_reply",
+)
+
+PUBLIC_COLUMNS = (
+    "slug", "project_name", "claim_quote", "source_url", "claim_date",
+    "metric_label", "metric_unit", "claimed_value", "chain", "token_address",
+    "holder_address", "method", "measured_value", "measured_at", "verdict",
+    "deviation_pct", "confidence", "verdict_summary", "evidence_links",
+    "reply_status", "contacted_on", "reply_deadline", "project_reply",
+    "approved_at", "is_demo",
+)
+
+BOOL_COLUMNS = ("approved", "is_demo", "force_cannot_verify")
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+class RuleError(Exception):
+    """A request that is valid input but breaks a review rule."""
+
+    def __init__(self, problems: list[str]):
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _normalize(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    for col in BOOL_COLUMNS:
+        if col in out and out[col] is not None:
+            out[col] = bool(out[col])
+    if isinstance(out.get("evidence_links"), str):
+        try:
+            out["evidence_links"] = json.loads(out["evidence_links"])
+        except json.JSONDecodeError:
+            out["evidence_links"] = []
+    if "verdict" in out:
+        out["verdict_label"] = VERDICT_LABELS.get(out["verdict"], "")
+    return out
+
+
+def to_public(row: dict[str, Any]) -> dict[str, Any]:
+    data = _normalize(row)
+    public = {col: data.get(col) for col in PUBLIC_COLUMNS}
+    public["verdict_label"] = data.get("verdict_label", "")
+    return public
+
+
+class ClaimRepository:
+    def __init__(self, db: Database, settings: Settings):
+        self.db = db
+        self.settings = settings
+
+    # -- reads -------------------------------------------------------------
+    def list_public(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        rows = self.db.fetch_all(
+            "SELECT * FROM claims WHERE approved = :yes "
+            "ORDER BY claim_date DESC, id DESC LIMIT :limit OFFSET :offset",
+            {"yes": True, "limit": limit, "offset": offset},
+        )
+        total = self.db.fetch_one(
+            "SELECT COUNT(*) AS n FROM claims WHERE approved = :yes", {"yes": True}
+        )
+        return [to_public(r) for r in rows], int(total["n"]) if total else 0
+
+    def get_public(self, slug: str) -> dict[str, Any]:
+        row = self.db.fetch_one(
+            "SELECT * FROM claims WHERE slug = :slug AND approved = :yes",
+            {"slug": slug, "yes": True},
+        )
+        if row is None:
+            raise NotFound()
+        return to_public(row)
+
+    def list_all(self) -> list[dict[str, Any]]:
+        rows = self.db.fetch_all("SELECT * FROM claims ORDER BY id DESC")
+        return [_normalize(r) for r in rows]
+
+    def get(self, claim_id: int) -> dict[str, Any]:
+        row = self.db.fetch_one("SELECT * FROM claims WHERE id = :id", {"id": claim_id})
+        if row is None:
+            raise NotFound()
+        return _normalize(row)
+
+    def audit(self, claim_id: int) -> list[dict[str, Any]]:
+        return self.db.fetch_all(
+            "SELECT action, detail, created_at FROM audit_log WHERE claim_id = :id ORDER BY id",
+            {"id": claim_id},
+        )
+
+    # -- writes ------------------------------------------------------------
+    def create(self, data: dict[str, Any]) -> dict[str, Any]:
+        if self._slug_taken(data["slug"]):
+            raise Conflict("slug already used")
+        values = {col: data.get(col) for col in EDITABLE_COLUMNS}
+        values["metric"] = values["metric"] or "manual"
+        values["metric_unit"] = values["metric_unit"] or ""
+        values["method"] = values["method"] or ""
+        values["verdict_summary"] = values["verdict_summary"] or ""
+        values["project_reply"] = values["project_reply"] or ""
+        values["force_cannot_verify"] = bool(values["force_cannot_verify"])
+        values["evidence_links"] = json.dumps(values["evidence_links"] or [])
+        if values["reply_status"] in (None, "awaiting_reply"):
+            values["reply_status"] = "not_contacted"
+        verdict = self._verdict(values["claimed_value"], values["measured_value"], values["force_cannot_verify"])
+        stamp = now_iso()
+        values.update(
+            verdict=verdict.verdict,
+            deviation_pct=verdict.deviation_pct,
+            measured_at=stamp if values["measured_value"] is not None else None,
+            approved=False,
+            is_demo=bool(data.get("is_demo", False)),
+            created_at=stamp,
+            updated_at=stamp,
+        )
+        cols = list(values.keys())
+        sql = (
+            f"INSERT INTO claims ({', '.join(cols)}) "  # column names come from the fixed list above
+            f"VALUES ({', '.join(':' + c for c in cols)}) RETURNING id"
+        )
+        with self.db.transaction() as conn:
+            row = self.db.run(conn, sql, values).fetchone()
+            claim_id = int(row["id"] if not isinstance(row, tuple) else row[0])
+            self._log(conn, claim_id, "created", "")
+        return self.get(claim_id)
+
+    def update(self, claim_id: int, changes: dict[str, Any]) -> dict[str, Any]:
+        current = self.get(claim_id)
+        if not changes:
+            return current
+        if "slug" in changes and changes["slug"] != current["slug"] and self._slug_taken(changes["slug"]):
+            raise Conflict("slug already used")
+        status = changes.get("reply_status")
+        if status == "awaiting_reply":
+            raise RuleError(["use the contact step to start the reply window"])
+        today = date.today()
+        if status == "no_reply" and reply_window_open(_as_date(current.get("reply_deadline")), today):
+            raise RuleError(["the project still has time to reply; wait until the deadline passes"])
+        if status == "not_contacted":
+            changes = {**changes, "contacted_on": None, "reply_deadline": None}
+
+        merged = {**current, **changes}
+        check_metric_targets(merged["metric"], merged.get("token_address"), merged.get("holder_address"))
+
+        values = dict(changes)
+        if "evidence_links" in values:
+            values["evidence_links"] = json.dumps(values["evidence_links"] or [])
+        if "measured_value" in values:
+            values["measured_at"] = now_iso() if values["measured_value"] is not None else None
+        verdict = self._verdict(
+            merged.get("claimed_value"), merged.get("measured_value"), bool(merged.get("force_cannot_verify"))
+        )
+        values.update(
+            verdict=verdict.verdict,
+            deviation_pct=verdict.deviation_pct,
+            approved=False,
+            approved_at=None,
+            updated_at=now_iso(),
+        )
+        allowed = set(EDITABLE_COLUMNS) | {
+            "verdict", "deviation_pct", "approved", "approved_at", "updated_at",
+            "measured_at", "contacted_on", "reply_deadline",
+        }
+        bad = set(values) - allowed
+        if bad:
+            raise ValueError(f"unknown fields: {sorted(bad)}")
+        assignments = ", ".join(f"{col} = :{col}" for col in values)  # names checked against `allowed`
+        with self.db.transaction() as conn:
+            self.db.run(conn, f"UPDATE claims SET {assignments} WHERE id = :id", {**values, "id": claim_id})
+            detail = ", ".join(sorted(changes))
+            self._log(conn, claim_id, "edited", detail)
+            if current["approved"]:
+                self._log(conn, claim_id, "unpublished", "edited after approval, needs a new review")
+        return self.get(claim_id)
+
+    def record_measurement(self, claim_id: int, value: float) -> dict[str, Any]:
+        claim = self.update(claim_id, {"measured_value": value})
+        with self.db.transaction() as conn:
+            self._log(conn, claim_id, "measured", "on-chain read")
+        return claim
+
+    def mark_contacted(self, claim_id: int, contacted_on: date) -> dict[str, Any]:
+        current = self.get(claim_id)
+        deadline = add_working_days(contacted_on, self.settings.reply_window_days, self.settings.weekend_days)
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "UPDATE claims SET reply_status = :status, contacted_on = :on, reply_deadline = :deadline, "
+                "approved = :no, approved_at = NULL, updated_at = :now WHERE id = :id",
+                {
+                    "status": "awaiting_reply",
+                    "on": contacted_on.isoformat(),
+                    "deadline": deadline.isoformat(),
+                    "no": False,
+                    "now": now_iso(),
+                    "id": claim_id,
+                },
+            )
+            self._log(conn, claim_id, "contacted", f"reply window ends {deadline.isoformat()}")
+            if current["approved"]:
+                self._log(conn, claim_id, "unpublished", "contacted again, needs a new review")
+        return self.get(claim_id)
+
+    def approve(self, claim_id: int, today: date | None = None) -> dict[str, Any]:
+        claim = self.get(claim_id)
+        today = today or date.today()
+        problems = approval_problems(claim, today)
+        if problems:
+            raise RuleError(problems)
+        status = claim["reply_status"]
+        if status == "awaiting_reply":
+            status = "no_reply"  # window has passed, approval_problems checked it
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "UPDATE claims SET approved = :yes, approved_at = :now, reply_status = :status, "
+                "updated_at = :now WHERE id = :id",
+                {"yes": True, "now": now_iso(), "status": status, "id": claim_id},
+            )
+            self._log(conn, claim_id, "approved", "")
+        return self.get(claim_id)
+
+    def unapprove(self, claim_id: int) -> dict[str, Any]:
+        self.get(claim_id)
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "UPDATE claims SET approved = :no, approved_at = NULL, updated_at = :now WHERE id = :id",
+                {"no": False, "now": now_iso(), "id": claim_id},
+            )
+            self._log(conn, claim_id, "unpublished", "")
+        return self.get(claim_id)
+
+    def delete_draft(self, claim_id: int) -> None:
+        claim = self.get(claim_id)
+        if claim["approved"]:
+            raise RuleError(["unpublish the claim before deleting it"])
+        with self.db.transaction() as conn:
+            self.db.run(conn, "DELETE FROM claims WHERE id = :id", {"id": claim_id})
+            self._log(conn, claim_id, "deleted", "")
+
+    # -- helpers -----------------------------------------------------------
+    def _verdict(self, claimed, measured, force):
+        return compute_verdict(
+            claimed, measured, self.settings.match_max_pct, self.settings.partly_max_pct, force
+        )
+
+    def _slug_taken(self, slug: str) -> bool:
+        return self.db.fetch_one("SELECT id FROM claims WHERE slug = :slug", {"slug": slug}) is not None
+
+    def _log(self, conn, claim_id: int, action: str, detail: str) -> None:
+        self.db.run(
+            conn,
+            "INSERT INTO audit_log (claim_id, action, detail, created_at) "
+            "VALUES (:claim_id, :action, :detail, :created_at)",
+            {"claim_id": claim_id, "action": action, "detail": detail[:500], "created_at": now_iso()},
+        )
+
+
+def _as_date(value: Any) -> date | None:
+    if not value:
+        return None
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
+
+
+def approval_problems(claim: dict[str, Any], today: date) -> list[str]:
+    """Everything that must be true before a verdict can go public."""
+    problems: list[str] = []
+    if claim["verdict"] != CANNOT_VERIFY and claim.get("measured_value") is None:
+        problems.append("measured value is missing")
+    if claim["verdict"] == CANNOT_VERIFY and not claim.get("force_cannot_verify") and claim.get("measured_value") is None:
+        problems.append("add a measured value, or mark the claim as can't verify on purpose")
+    if not claim.get("confidence"):
+        problems.append("set a confidence level")
+    if not (claim.get("verdict_summary") or "").strip():
+        problems.append("write a verdict summary")
+    if not (claim.get("method") or "").strip():
+        problems.append("describe the method")
+    if not claim.get("evidence_links"):
+        problems.append("add at least one evidence link")
+    for field in ("verdict_summary", "method", "metric_label"):
+        if find_blocked_words(claim.get(field)):
+            problems.append(f"{field} uses blocked wording")
+    status = claim.get("reply_status")
+    if status == "not_contacted":
+        problems.append("contact the project first and give it the reply window")
+    elif status == "awaiting_reply" and reply_window_open(_as_date(claim.get("reply_deadline")), today):
+        problems.append(f"the project can reply until {claim.get('reply_deadline')}")
+    return problems

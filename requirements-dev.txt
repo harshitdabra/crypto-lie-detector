@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest==9.1.1
+httpx2==2.13.1
+uvicorn==0.55.0
+pip-audit==2.9.0

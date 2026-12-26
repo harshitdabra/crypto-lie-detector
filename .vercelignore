@@ -1,0 +1,6 @@
+tests/
+scripts/
+.github/
+*.md
+.env
+.env.*

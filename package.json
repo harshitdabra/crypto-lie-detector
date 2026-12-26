@@ -1,0 +1,12 @@
+{
+  "name": "crypto-lie-detector",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Front end tests. The site itself has no npm packages.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test tests/frontend/*.test.mjs"
+  }
+}
