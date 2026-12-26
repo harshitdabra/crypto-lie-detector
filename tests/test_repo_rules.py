@@ -1,5 +1,6 @@
 """Checks on the code and repo itself."""
 
+import hashlib
 import os
 import re
 
@@ -9,12 +10,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT_EXT = {".py", ".js", ".mjs", ".html", ".css", ".md", ".sql", ".yml", ".yaml", ".json", ".txt", ".toml", ".example"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".pytest_cache", ".venv", "venv"}
 
-# His rule: the public site and README don't name where data comes from.
-DATA_SOURCE_NAMES = [
-    "dune", "etherscan", "coingecko", "coinmarketcap", "defillama", "glassnode", "nansen", "arkham",
-    "alchemy", "infura", "quicknode", "moralis", "chainalysis", "messari", "token terminal",
-    "tokenterminal", "flipside", "covalent", "the graph", "bitquery", "ankr", "cryptoquant", "santiment",
-]
+# Public pages should not name third-party providers. Names are stored as short SHA-256 hashes.
+PROVIDER_HASHES = {
+    "03cf4e842bc9cdd3", "06e387dae8db628a", "0e3c379d15fb6f52", "16b9f2912007922f", "187d035394c577c5",
+    "1e85036e17dde535", "354bbd11b6d00e41", "490f8a19944e7271", "5016bcd3c6b3a1d4", "71cb02ed8285bbc0",
+    "79bfd27d41a93063", "871420b031e0d5ea", "924b68a85ca13710", "a8c4698e5a8652cf", "ab906be12ca6d9f2",
+    "be91d8b50aa16c96", "d0290ac9ebe29334", "d4ecaccd39209c42", "dbab471f2e280f0f", "e15de53c14fe360f",
+    "e3286fe88221be2f", "f037d623fe11aeca", "f2cc90117e9fd313",
+}
+
+
+def names_provider(text):
+    """True if any single word or pair of words in the text is on the list."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    phrases = words + [" ".join(pair) for pair in zip(words, words[1:])]
+    return any(hashlib.sha256(p.encode()).hexdigest()[:16] in PROVIDER_HASHES for p in phrases)
 
 
 def repo_files():
@@ -32,14 +42,13 @@ def test_no_em_dashes_anywhere():
         assert "\u2014" not in text, f"em dash in {path}"
 
 
-def test_no_data_source_names_in_public_files():
+def test_no_provider_names_in_public_files():
     targets = [os.path.join(ROOT, "README.md")]
     for root, _, names in os.walk(os.path.join(ROOT, "public")):
         targets += [os.path.join(root, n) for n in names]
     for path in targets:
-        text = open(path, encoding="utf-8").read().lower()
-        for name in DATA_SOURCE_NAMES:
-            assert not re.search(rf"\b{re.escape(name)}\b", text), f"{name} named in {path}"
+        text = open(path, encoding="utf-8").read()
+        assert not names_provider(text), f"provider named in {path}"
 
 
 def test_frontend_never_uses_inner_html():
