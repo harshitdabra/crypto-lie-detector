@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS claims (
     preapproved      BOOLEAN NOT NULL DEFAULT FALSE, -- approved by the reviewer, goes public when the reply window ends
     rejected         BOOLEAN NOT NULL DEFAULT FALSE, -- kept so the automatic finder never adds it again
     origin           TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'auto')),
+    hidden           BOOLEAN NOT NULL DEFAULT FALSE, -- taken off the public site after a correction request
+    auto_published   BOOLEAN NOT NULL DEFAULT FALSE, -- went public by itself after passing every automatic check
+    hold_reason      TEXT NOT NULL DEFAULT '',      -- why an automatic claim was kept private
+    confirm_value    DOUBLE PRECISION,              -- second reading, taken on a later day
+    confirm_at       TEXT,
     approved_at      TEXT,
     is_demo          BOOLEAN NOT NULL DEFAULT FALSE,
     created_at       TEXT NOT NULL,
@@ -58,3 +63,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_claim ON audit_log (claim_id);
+
+-- Correction, reply and takedown requests sent from the public site.
+-- Never shown publicly. The email is only used to answer the request.
+CREATE TABLE IF NOT EXISTS correction_requests (
+    id          BIGSERIAL PRIMARY KEY,
+    claim_id    BIGINT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('correction', 'takedown', 'reply')),
+    relation    TEXT NOT NULL CHECK (relation IN ('project', 'other')),
+    name        TEXT NOT NULL,
+    email       TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    created_at  TEXT NOT NULL,
+    closed_at   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_corrections_claim ON correction_requests (claim_id, status);

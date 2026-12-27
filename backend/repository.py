@@ -10,6 +10,7 @@ import json
 from datetime import date, datetime, timezone
 from typing import Any
 
+from .autopublish import hold_reasons
 from .config import Settings
 from .db import Database
 from .models import check_metric_targets
@@ -31,10 +32,11 @@ PUBLIC_COLUMNS = (
     "holder_address", "method", "measured_value", "measured_at", "verdict",
     "deviation_pct", "confidence", "verdict_summary", "evidence_links",
     "reply_status", "contacted_on", "reply_deadline", "project_reply",
-    "approved_at", "is_demo",
+    "approved_at", "is_demo", "auto_published", "confirm_value", "confirm_at",
 )
 
-BOOL_COLUMNS = ("approved", "is_demo", "force_cannot_verify", "preapproved", "rejected")
+BOOL_COLUMNS = ("approved", "is_demo", "force_cannot_verify", "preapproved", "rejected", "hidden", "auto_published")
+CORRECTION_HIDES = ("correction", "takedown")  # these take the page off the site until you look at it
 
 
 class NotFound(Exception):
@@ -87,19 +89,19 @@ class ClaimRepository:
     # -- reads -------------------------------------------------------------
     def list_public(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
         rows = self.db.fetch_all(
-            "SELECT * FROM claims WHERE approved = :yes "
+            "SELECT * FROM claims WHERE approved = :yes AND hidden = :no "
             "ORDER BY claim_date DESC, id DESC LIMIT :limit OFFSET :offset",
-            {"yes": True, "limit": limit, "offset": offset},
+            {"yes": True, "no": False, "limit": limit, "offset": offset},
         )
         total = self.db.fetch_one(
-            "SELECT COUNT(*) AS n FROM claims WHERE approved = :yes", {"yes": True}
+            "SELECT COUNT(*) AS n FROM claims WHERE approved = :yes AND hidden = :no", {"yes": True, "no": False}
         )
         return [to_public(r) for r in rows], int(total["n"]) if total else 0
 
     def get_public(self, slug: str) -> dict[str, Any]:
         row = self.db.fetch_one(
-            "SELECT * FROM claims WHERE slug = :slug AND approved = :yes",
-            {"slug": slug, "yes": True},
+            "SELECT * FROM claims WHERE slug = :slug AND approved = :yes AND hidden = :no",
+            {"slug": slug, "yes": True, "no": False},
         )
         if row is None:
             raise NotFound()
@@ -147,6 +149,9 @@ class ClaimRepository:
             approved=False,
             preapproved=False,
             rejected=False,
+            hidden=False,
+            auto_published=False,
+            hold_reason="",
             origin=data.get("origin") or "manual",
             is_demo=bool(data.get("is_demo", False)),
             created_at=stamp,
@@ -161,6 +166,8 @@ class ClaimRepository:
             row = self.db.run(conn, sql, values).fetchone()
             claim_id = int(row["id"] if not isinstance(row, tuple) else row[0])
             self._log(conn, claim_id, "created", "found automatically" if values["origin"] == "auto" else "")
+        if values["origin"] == "auto":
+            return self.auto_publish(claim_id)
         return self.get(claim_id)
 
     def update(self, claim_id: int, changes: dict[str, Any]) -> dict[str, Any]:
@@ -192,6 +199,8 @@ class ClaimRepository:
             values["evidence_links"] = json.dumps(values["evidence_links"] or [])
         if "measured_value" in values:
             values["measured_at"] = now_iso() if values["measured_value"] is not None else None
+            values["confirm_value"] = None  # a new first reading needs a new second reading
+            values["confirm_at"] = None
         verdict = self._verdict(
             merged.get("claimed_value"), merged.get("measured_value"), bool(merged.get("force_cannot_verify")),
             merged.get("claim_bound") or "about",
@@ -202,11 +211,12 @@ class ClaimRepository:
             approved=False,
             approved_at=None,
             preapproved=False,
+            auto_published=False,
             updated_at=now_iso(),
         )
         allowed = set(EDITABLE_COLUMNS) | {
             "verdict", "deviation_pct", "approved", "approved_at", "updated_at", "preapproved",
-            "measured_at", "contacted_on", "reply_deadline",
+            "measured_at", "contacted_on", "reply_deadline", "auto_published", "confirm_value", "confirm_at",
         }
         bad = set(values) - allowed
         if bad:
@@ -235,7 +245,8 @@ class ClaimRepository:
             self.db.run(
                 conn,
                 "UPDATE claims SET reply_status = :status, contacted_on = :on, reply_deadline = :deadline, "
-                "approved = :no, approved_at = NULL, preapproved = :no, updated_at = :now WHERE id = :id",
+                "approved = :no, approved_at = NULL, preapproved = :no, auto_published = :no, updated_at = :now "
+                "WHERE id = :id",
                 {
                     "status": "awaiting_reply",
                     "on": contacted_on.isoformat(),
@@ -263,7 +274,7 @@ class ClaimRepository:
             self.db.run(
                 conn,
                 "UPDATE claims SET approved = :yes, approved_at = :now, reply_status = :status, "
-                "preapproved = :no, updated_at = :now WHERE id = :id",
+                "preapproved = :no, auto_published = :no, updated_at = :now WHERE id = :id",
                 {"yes": True, "no": False, "now": now_iso(), "status": status, "id": claim_id},
             )
             self._log(conn, claim_id, "approved", "")
@@ -274,8 +285,8 @@ class ClaimRepository:
         with self.db.transaction() as conn:
             self.db.run(
                 conn,
-                "UPDATE claims SET approved = :no, approved_at = NULL, preapproved = :no, updated_at = :now "
-                "WHERE id = :id",
+                "UPDATE claims SET approved = :no, approved_at = NULL, preapproved = :no, auto_published = :no, "
+                "updated_at = :now WHERE id = :id",
                 {"no": False, "now": now_iso(), "id": claim_id},
             )
             self._log(conn, claim_id, "unpublished", "")
@@ -352,6 +363,133 @@ class ClaimRepository:
             except RuleError:
                 continue  # window still open, or something changed; it stays in the queue
         return published
+
+    # -- automatic publishing ----------------------------------------------
+    def auto_publish(self, claim_id: int, today: date | None = None) -> dict[str, Any]:
+        """Publish an automatic claim if it passes every check, otherwise keep it private with the reason."""
+        claim = self.get(claim_id)
+        if claim["approved"]:
+            return claim
+        reasons = hold_reasons(claim, self.settings, today)
+        with self.db.transaction() as conn:
+            if reasons:
+                reason = "; ".join(reasons)[:500]
+                self.db.run(
+                    conn, "UPDATE claims SET hold_reason = :reason, updated_at = :now WHERE id = :id",
+                    {"reason": reason, "now": now_iso(), "id": claim_id},
+                )
+                if reason != claim.get("hold_reason"):
+                    self._log(conn, claim_id, "held back", reason)
+            else:
+                stamp = now_iso()
+                self.db.run(
+                    conn,
+                    "UPDATE claims SET approved = :yes, approved_at = :now, auto_published = :yes, "
+                    "hold_reason = '', preapproved = :no, updated_at = :now WHERE id = :id",
+                    {"yes": True, "no": False, "now": stamp, "id": claim_id},
+                )
+                self._log(conn, claim_id, "published automatically", "passed every automatic check")
+        return self.get(claim_id)
+
+    def record_second_reading(self, claim_id: int, value: float, today: date | None = None) -> dict[str, Any]:
+        """Store a later, independent reading of the same number, then check the claim again."""
+        claim = self.get(claim_id)
+        if claim.get("origin") != "auto":
+            raise RuleError(["second readings are only used for claims found automatically"])
+        if claim["approved"]:
+            raise RuleError(["this claim is already public"])
+        if claim.get("confirm_value") is not None:
+            raise RuleError(["this claim already has a second reading"])
+        stamp = now_iso()
+        first = str(claim.get("measured_at") or "")[:10]
+        if not first or stamp[:10] <= first:
+            raise RuleError(["the second reading has to be taken on a later day than the first"])
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn, "UPDATE claims SET confirm_value = :v, confirm_at = :now, updated_at = :now WHERE id = :id",
+                {"v": value, "now": stamp, "id": claim_id},
+            )
+            self._log(conn, claim_id, "second reading", "on-chain read")
+        return self.auto_publish(claim_id, today)
+
+    # -- correction requests -------------------------------------------------
+    def add_correction(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Store a request from the public site. A correction or takedown hides the page at once."""
+        row = self.db.fetch_one(
+            "SELECT id FROM claims WHERE slug = :slug AND approved = :yes AND hidden = :no",
+            {"slug": data["slug"], "yes": True, "no": False},
+        )
+        if row is None:
+            raise NotFound()
+        claim_id = int(row["id"])
+        hide = data["kind"] in CORRECTION_HIDES
+        open_count = self.db.fetch_one(
+            "SELECT COUNT(*) AS n FROM correction_requests WHERE status = :open", {"open": "open"}
+        )
+        if open_count and int(open_count["n"]) >= 500:
+            raise Conflict("too many open requests right now, please try again later")
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "INSERT INTO correction_requests (claim_id, kind, relation, name, email, message, status, created_at) "
+                "VALUES (:claim_id, :kind, :relation, :name, :email, :message, :status, :now)",
+                {
+                    "claim_id": claim_id, "kind": data["kind"], "relation": data["relation"],
+                    "name": data["name"], "email": data["email"], "message": data["message"],
+                    "status": "open", "now": now_iso(),
+                },
+            )
+            if hide:
+                self.db.run(
+                    conn, "UPDATE claims SET hidden = :yes, updated_at = :now WHERE id = :id",
+                    {"yes": True, "now": now_iso(), "id": claim_id},
+                )
+                self._log(conn, claim_id, "hidden", f"{data['kind']} request from the public site")
+            else:
+                self._log(conn, claim_id, "reply received", "from the public site")
+        return {"hidden": hide}
+
+    def list_corrections(self, status: str = "open") -> list[dict[str, Any]]:
+        rows = self.db.fetch_all(
+            "SELECT r.id, r.claim_id, r.kind, r.relation, r.name, r.email, r.message, r.status, r.created_at, "
+            "r.closed_at, c.slug, c.project_name, c.hidden FROM correction_requests r "
+            "LEFT JOIN claims c ON c.id = r.claim_id WHERE r.status = :status ORDER BY r.id DESC LIMIT 200",
+            {"status": status},
+        )
+        for r in rows:
+            if r.get("hidden") is not None:
+                r["hidden"] = bool(r["hidden"])
+        return rows
+
+    def close_correction(self, request_id: int) -> dict[str, Any]:
+        row = self.db.fetch_one("SELECT id, claim_id FROM correction_requests WHERE id = :id", {"id": request_id})
+        if row is None:
+            raise NotFound()
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn, "UPDATE correction_requests SET status = :closed, closed_at = :now WHERE id = :id",
+                {"closed": "closed", "now": now_iso(), "id": request_id},
+            )
+            self._log(conn, int(row["claim_id"]), "request closed", "")
+        return {"ok": True}
+
+    def unhide(self, claim_id: int) -> dict[str, Any]:
+        """Show a hidden page again and close its open requests. Use after you checked the request."""
+        self.get(claim_id)
+        stamp = now_iso()
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn, "UPDATE claims SET hidden = :no, updated_at = :now WHERE id = :id",
+                {"no": False, "now": stamp, "id": claim_id},
+            )
+            self.db.run(
+                conn,
+                "UPDATE correction_requests SET status = :closed, closed_at = :now "
+                "WHERE claim_id = :id AND status = :open",
+                {"closed": "closed", "open": "open", "now": stamp, "id": claim_id},
+            )
+            self._log(conn, claim_id, "shown again", "correction requests closed")
+        return self.get(claim_id)
 
     def delete_draft(self, claim_id: int) -> None:
         claim = self.get(claim_id)

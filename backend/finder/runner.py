@@ -1,9 +1,11 @@
 """One full run of the automatic finder.
 
 Reads feeds, picks out claims, measures them and sends each one to the site's
-admin API as a pending claim. Nothing is published here: every claim waits for
-review. The run prints counts only, because job logs on a public repository
-can be read by anyone and pending verdicts must stay private until approved.
+admin API. The site decides what goes public: only clear-cut results pass its
+automatic checks, and the rest stay private. Results that say a figure is off
+are read a second time on a later run before they can go public. The run
+prints counts only, because job logs on a public repository can be read by
+anyone and held verdicts must stay private.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from typing import Any, Callable
 
 from ..config import Settings, load_settings
 from ..measure import tvl as tvl_reader
-from ..measure.dispatch import Readers
+from ..autopublish import needs_second_reading
+from ..measure.dispatch import NotMeasurable, Readers, measure
 from ..measure.evm import MeasureError
 from ..models import ClaimCreate
 from .extract import extract
@@ -90,6 +93,11 @@ class RunReport:
     stored: int = 0
     already_known: int = 0
     published: int = 0
+    auto_published: int = 0
+    held: int = 0
+    second_readings: int = 0
+    confirmed: int = 0
+    requests_open: int = 0
     skipped: Counter = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     drafts: list[dict[str, Any]] = field(default_factory=list)
@@ -99,9 +107,14 @@ class RunReport:
             f"feeds read: {self.feeds - self.feeds_failed} of {self.feeds}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
-            f"new claims waiting for review: {self.stored}",
-            f"already in the queue: {self.already_known}",
+            f"new claims saved: {self.stored}",
+            f"published automatically: {self.auto_published}",
+            f"kept private (not clear-cut, or waiting for a second reading): {self.held}",
+            f"already known: {self.already_known}",
+            f"second readings taken: {self.second_readings}",
+            f"published after a matching second reading: {self.confirmed}",
             f"published after the reply window: {self.published}",
+            f"correction requests waiting for you: {self.requests_open}",
         ]
         if self.lists_failed:
             out.append(f"token lists that failed to load: {self.lists_failed}")
@@ -134,6 +147,7 @@ def run(
     report = RunReport(feeds=len(feeds))
 
     known: set[str] = set()
+    queue: list[dict[str, Any]] = []
     if api is not None:
         status, _ = api.call("POST", "/api/admin/schema", {})
         if status != 200:
@@ -143,7 +157,8 @@ def run(
         if status != 200 or not isinstance(body, dict):
             report.errors.append(f"reading the queue answered {status}")
             return report
-        known = {c.get("slug") for c in body.get("items", []) if isinstance(c, dict)}
+        queue = [c for c in body.get("items", []) if isinstance(c, dict)]
+        known = {c.get("slug") for c in queue}
 
     registry = Registry(watchlist=load_watchlist(watchlist_path))
     registry.tokens, report.lists_failed = load_token_lists(token_lists, readers.http)
@@ -180,18 +195,50 @@ def run(
                 report.drafts.append(payload)
                 report.stored += 1
                 continue
-            status, _ = api.call("POST", "/api/admin/claims", payload)
+            status, saved = api.call("POST", "/api/admin/claims", payload)
             if status == 201:
                 report.stored += 1
+                if isinstance(saved, dict) and saved.get("approved"):
+                    report.auto_published += 1
+                else:
+                    report.held += 1
             elif status == 409:
                 report.already_known += 1
             else:
                 report.errors.append(f"saving a claim answered {status}")
 
     if api is not None:
+        second_readings(queue, api, settings, readers, today, report)
         status, body = api.call("POST", "/api/admin/publish-due", {})
         if status == 200 and isinstance(body, dict):
             report.published = len(body.get("published", []))
         else:
             report.errors.append(f"publish step answered {status}")
     return report
+
+
+def second_readings(
+    queue: list[dict[str, Any]], api: AdminApi, settings: Settings, readers: Readers, today: date, report: RunReport
+) -> None:
+    """Read again every held result that says a figure is off, if the first reading was on an earlier day."""
+    for claim in queue:
+        if not needs_second_reading(claim, settings):
+            continue
+        first = str(claim.get("measured_at") or "")[:10]
+        if not first or first >= today.isoformat():
+            continue
+        try:
+            value = measure(claim, settings, readers)
+        except (NotMeasurable, MeasureError):
+            report.skipped["second reading failed"] += 1
+            continue
+        status, body = api.call("POST", f"/api/admin/claims/{int(claim['id'])}/second-reading", {"measured_value": value})
+        if status != 200:
+            report.errors.append(f"saving a second reading answered {status}")
+            continue
+        report.second_readings += 1
+        if isinstance(body, dict) and body.get("approved"):
+            report.confirmed += 1
+    status, body = api.call("GET", "/api/admin/corrections")
+    if status == 200 and isinstance(body, dict):
+        report.requests_open = len(body.get("items", []))

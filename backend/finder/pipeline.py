@@ -1,4 +1,4 @@
-"""Turn one candidate claim into a pending claim ready for review.
+"""Turn one candidate claim into a claim the site can check and publish if clear-cut.
 
 Every number in the result comes either from the source text (the claim) or
 from a chain or TVL reading (the measurement). Text written here is plain and

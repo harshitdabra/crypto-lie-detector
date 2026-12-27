@@ -46,6 +46,12 @@ class Settings:
     max_body_bytes: int = 32_768
     trust_proxy: bool = False
     rpc_timeout_seconds: float = 10.0
+    # Automatic publishing. Only claims that pass every check in backend/autopublish.py
+    # go public by themselves; the rest stay private. AUTO_PUBLISH=0 turns it off.
+    auto_publish: bool = True
+    auto_max_gap_pct: float = 200.0
+    auto_max_claim_age_days: int = 7
+    correction_rate_per_hour: int = 5
 
     @property
     def admin_enabled(self) -> bool:
@@ -92,4 +98,8 @@ def load_settings() -> Settings:
         public_rate_per_minute=_int("PUBLIC_RATE_PER_MINUTE", 60),
         admin_rate_per_minute=_int("ADMIN_RATE_PER_MINUTE", 30),
         trust_proxy=os.environ.get("TRUST_PROXY", "0") == "1",
+        auto_publish=os.environ.get("AUTO_PUBLISH", "1").strip() != "0",
+        auto_max_gap_pct=_float("AUTO_MAX_GAP_PCT", 200.0),
+        auto_max_claim_age_days=_int("AUTO_MAX_CLAIM_AGE_DAYS", 7),
+        correction_rate_per_hour=_int("CORRECTION_RATE_PER_HOUR", 5),
     )

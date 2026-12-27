@@ -1,8 +1,8 @@
 name: Find claims
 
-# Finds new testable claims, measures them and adds them to the review queue.
-# Nothing is published by this job unless you already approved it and the
-# project's reply window has ended. Logs show counts only.
+# Finds new testable claims and measures them. The site publishes only
+# clear-cut results by itself and keeps the rest private. Results that say a
+# figure is off are read again on a later run first. Logs show counts only.
 
 on:
   schedule:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Dry run (measure but don't save anything)"
+        description: "Dry run (measure but don't save or publish anything)"
         type: boolean
         default: false
 

@@ -134,3 +134,97 @@ def test_script_never_prints_drafts_on_github(monkeypatch, capsys):
     assert "Hidden" not in out and "counts" in out
     monkeypatch.delenv("ADMIN_TOKEN", raising=False)
     assert mod.main([]) == 2
+
+
+def rpc_supply(amount):
+    def call(url, payload, timeout):
+        data = payload["params"][0]["data"]
+        if data.startswith(evm.SEL_TOTAL_SUPPLY):
+            return {"result": hex(amount * 10**18)}
+        if data.startswith(evm.SEL_DECIMALS):
+            return {"result": hex(18)}
+        return {"error": {}}
+    return call
+
+
+def run_at(api, watchlist, settings, now, rpc_fn):
+    return run(
+        settings=settings, api=api, readers=Readers(rpc=rpc_fn, http=lambda url, t, m: FEED),
+        feeds=["https://feeds.example/rss"], token_lists=[], watchlist_path=watchlist, now=now,
+    )
+
+
+def clock(monkeypatch, stamp):
+    import backend.repository as repo_module
+    monkeypatch.setattr(repo_module, "now_iso", lambda: stamp)
+
+
+def test_clear_match_publishes_itself(client, auth, watchlist, settings, monkeypatch):
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    monkeypatch.setenv("EXPLORER_URL_ETHEREUM", "https://chain-record.example/token/{address}")
+    clock(monkeypatch, "2026-12-27T06:00:00+00:00")
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    report = run_at(api, watchlist, settings, NOW, rpc_supply(1_020_000))
+    assert report.errors == [] and report.auto_published == 1 and report.held == 0
+    (item,) = client.get("/api/claims").json()["items"]
+    assert item["auto_published"] is True
+    assert item["evidence_links"] == ["https://news.example/exm", f"https://chain-record.example/token/{TOKEN}"]
+    text = "\n".join(report.lines())
+    for secret in ("Example", "EXM", "news.example", "chain-record"):
+        assert secret not in text
+
+
+def test_off_result_waits_for_a_second_reading(client, auth, watchlist, settings, monkeypatch):
+    from datetime import timedelta
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    monkeypatch.setenv("EXPLORER_URL_ETHEREUM", "https://chain-record.example/token/{address}")
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+
+    clock(monkeypatch, "2026-12-27T06:00:00+00:00")
+    first = run_at(api, watchlist, settings, NOW, rpc_supply(1_500_000))
+    assert first.held == 1 and first.auto_published == 0 and first.second_readings == 0
+    assert client.get("/api/claims").json()["items"] == []
+
+    # same day again: no second reading yet
+    same_day = run_at(api, watchlist, settings, NOW, rpc_supply(1_500_000))
+    assert same_day.second_readings == 0
+
+    # next day, the reading agrees, so it goes public
+    clock(monkeypatch, "2026-12-28T06:00:00+00:00")
+    second = run_at(api, watchlist, settings, NOW + timedelta(days=1), rpc_supply(1_480_000))
+    assert second.errors == [] and second.second_readings == 1 and second.confirmed == 1
+    (item,) = client.get("/api/claims").json()["items"]
+    assert item["verdict"] == "does_not_match" and item["confirm_value"] == 1_480_000
+
+
+def test_disagreeing_second_reading_keeps_it_private(client, auth, watchlist, settings, monkeypatch):
+    from datetime import timedelta
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    monkeypatch.setenv("EXPLORER_URL_ETHEREUM", "https://chain-record.example/token/{address}")
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    clock(monkeypatch, "2026-12-27T06:00:00+00:00")
+    run_at(api, watchlist, settings, NOW, rpc_supply(1_500_000))
+    clock(monkeypatch, "2026-12-28T06:00:00+00:00")
+    second = run_at(api, watchlist, settings, NOW + timedelta(days=1), rpc_supply(1_010_000))
+    assert second.second_readings == 1 and second.confirmed == 0
+    assert client.get("/api/claims").json()["items"] == []
+    (c,) = client.get("/api/admin/claims", headers=auth).json()["items"]
+    assert "didn't agree" in c["hold_reason"]
+    # a third run doesn't read it again
+    clock(monkeypatch, "2026-12-29T06:00:00+00:00")
+    third = run_at(api, watchlist, settings, NOW + timedelta(days=2), rpc_supply(1_500_000))
+    assert third.second_readings == 0
+
+
+def test_open_requests_are_counted(client, auth, watchlist, settings, monkeypatch):
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    monkeypatch.setenv("EXPLORER_URL_ETHEREUM", "https://chain-record.example/token/{address}")
+    clock(monkeypatch, "2026-12-27T06:00:00+00:00")
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    run_at(api, watchlist, settings, NOW, rpc_supply(1_020_000))
+    (item,) = client.get("/api/claims").json()["items"]
+    client.post("/api/corrections", json={
+        "slug": item["slug"], "kind": "takedown", "relation": "project", "name": "Ana",
+        "email": "ana@example.com", "message": "Please remove this page for now."})
+    report = run_at(api, watchlist, settings, NOW, rpc_supply(1_020_000))
+    assert report.requests_open == 1

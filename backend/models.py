@@ -188,6 +188,65 @@ class ClaimUpdate(ClaimFields):
     pass
 
 
+EMAIL_RE = re.compile(r"^[^@\s<>\"']{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+
+
+def _plain_text(value: str, name: str) -> str:
+    if any(ord(ch) < 32 and ch not in "\n\t" for ch in value) or "\x7f" in value:
+        raise ValueError(f"{name} must not contain control characters")
+    return value
+
+
+class CorrectionCreate(_Strict):
+    """A request sent from the public site. Stored privately, never shown on the site."""
+
+    slug: str = Field(min_length=3, max_length=80)
+    kind: Literal["correction", "takedown", "reply"]
+    relation: Literal["project", "other"]
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=254)
+    message: str = Field(min_length=10, max_length=4000)
+    website: str = Field(default="", max_length=200)  # left empty by people; bots fill it in
+
+    @field_validator("slug")
+    @classmethod
+    def _slug(cls, v: str) -> str:
+        if not SLUG_RE.match(v):
+            raise ValueError("unknown page")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        if not EMAIL_RE.match(v):
+            raise ValueError("enter a valid email address")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if "\n" in v or "\t" in v:
+            raise ValueError("name must be on one line")
+        return _plain_text(v, "name")
+
+    @field_validator("message")
+    @classmethod
+    def _message(cls, v: str) -> str:
+        return _plain_text(v, "message")
+
+
+class SecondReading(_Strict):
+    measured_value: float
+
+    @field_validator("measured_value")
+    @classmethod
+    def _finite(cls, v: float) -> float:
+        out = validate_number(v)
+        if out is None or out < 0:
+            raise ValueError("measured_value must be a finite number, zero or more")
+        return out
+
+
 class ContactRequest(_Strict):
     contacted_on: str | None = None
 

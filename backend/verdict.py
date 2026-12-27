@@ -15,9 +15,9 @@ BOUNDS = ("about", "at_least", "at_most")
 VERDICTS = (MATCHES, PARTLY_MATCHES, DOES_NOT_MATCH, CANNOT_VERIFY)
 
 VERDICT_LABELS = {
-    MATCHES: "Matches",
-    PARTLY_MATCHES: "Partly matches",
-    DOES_NOT_MATCH: "Doesn't match",
+    MATCHES: "Data matches the claim",
+    PARTLY_MATCHES: "Data partly matches the claim",
+    DOES_NOT_MATCH: "Data doesn't match the claim",
     CANNOT_VERIFY: "Can't verify",
 }
 

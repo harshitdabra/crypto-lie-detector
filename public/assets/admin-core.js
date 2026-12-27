@@ -1,12 +1,14 @@
 // Pure helpers for the review page. No DOM, so they can be tested with node --test.
 import { formatDate, formatNumber, formatPct } from "./format.js";
 
-// Splits the admin list into the queues shown on the review page.
+// Splits the admin list into the queues shown on the review page. Clear-cut
+// automatic results publish themselves; everything in "review" is private.
 export function groupClaims(items) {
-  const groups = { review: [], waiting: [], published: [], rejected: [] };
+  const groups = { hidden: [], review: [], waiting: [], published: [], rejected: [] };
   for (const c of Array.isArray(items) ? items : []) {
     if (!c || typeof c !== "object") continue;
     if (c.rejected) groups.rejected.push(c);
+    else if (c.hidden) groups.hidden.push(c);
     else if (c.approved) groups.published.push(c);
     else if (c.preapproved) groups.waiting.push(c);
     else groups.review.push(c);

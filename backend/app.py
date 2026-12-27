@@ -1,6 +1,9 @@
 """HTTP API.
 
-Public routes only ever show approved claims. Admin routes need the
+Public routes only ever show published claims that aren't hidden. Claims found
+automatically publish themselves only when they pass every check in
+autopublish.py. Anyone can send a correction request; a correction or
+takedown request hides the page until the admin looks at it. Admin routes need the
 ADMIN_TOKEN as a Bearer token and are switched off when the token is unset
 or shorter than 32 characters.
 """
@@ -27,7 +30,7 @@ from .db import Database
 from .measure import evm
 from .measure.dispatch import NotMeasurable, Readers, measure
 from .net import GetBytes, get_bytes
-from .models import ClaimCreate, ClaimUpdate, ContactRequest
+from .models import ClaimCreate, ClaimUpdate, ContactRequest, CorrectionCreate, SecondReading
 from .repository import ClaimRepository, Conflict, NotFound, RuleError
 from .security import (
     API_SECURITY_HEADERS,
@@ -138,6 +141,23 @@ def create_app(
     readers = Readers(rpc=transport or evm._http_transport, http=http_getter or get_bytes)
 
     # -- helpers -----------------------------------------------------------
+    schema_state = {"checked": False}
+
+    def with_schema_retry(fn):
+        """Run a public read. If it fails before the database was brought up to date
+        (for example right after a deploy that added columns), update it once and retry."""
+        try:
+            return fn()
+        except (NotFound, Conflict):
+            raise
+        except Exception:
+            if schema_state["checked"]:
+                raise
+            schema_state["checked"] = True
+            log.warning("public read failed, bringing the database up to date once")
+            db.init_schema()
+            return fn()
+
     def require_admin(request: Request) -> JSONResponse | None:
         if not settings.admin_enabled:
             return error(404, "not found")
@@ -201,6 +221,8 @@ def create_app(
             "verdict_limits_pct": {"matches": settings.match_max_pct, "partly_matches": settings.partly_max_pct},
             "verdict_labels": VERDICT_LABELS,
             "reply_window_working_days": settings.reply_window_days,
+            "auto_publish": settings.auto_publish,
+            "auto_max_gap_pct": settings.auto_max_gap_pct,
         })
 
     async def list_claims(request: Request) -> Response:
@@ -211,7 +233,7 @@ def create_app(
             return error(400, "limit and page must be whole numbers")
         if page > 10_000:
             return error(400, "page is too large")
-        items, total = repo.list_public(limit, (page - 1) * limit)
+        items, total = await run_in_threadpool(with_schema_retry, lambda: repo.list_public(limit, (page - 1) * limit))
         return JSONResponse(
             {"items": items, "total": total, "page": page, "limit": limit},
             headers={"Cache-Control": "public, max-age=60"},
@@ -222,9 +244,30 @@ def create_app(
         if len(slug) > 80 or not SLUG_RE.match(slug):
             return error(404, "claim not found")
         try:
-            return JSONResponse(repo.get_public(slug), headers={"Cache-Control": "public, max-age=60"})
+            claim = await run_in_threadpool(with_schema_retry, lambda: repo.get_public(slug))
+            return JSONResponse(claim, headers={"Cache-Control": "public, max-age=60"})
         except NotFound:
             return error(404, "claim not found")
+
+    async def submit_correction(request: Request) -> Response:
+        ip = client_ip(request, settings.trust_proxy)
+        if not limiter.allow("correct:" + ip, settings.correction_rate_per_hour, 3600):
+            return error(429, "too many requests from you today, please try again later")
+        try:
+            data = CorrectionCreate.model_validate(await read_json(request))
+        except _BadRequest as exc:
+            return error(exc.status, exc.message)
+        except ValidationError as exc:
+            return error(422, "please check the form", _validation_details(exc))
+        if data.website:
+            return JSONResponse({"ok": True, "hidden": False}, status_code=202)  # bot; nothing stored
+        try:
+            result = await run_in_threadpool(with_schema_retry, lambda: repo.add_correction(data.model_dump()))
+        except NotFound:
+            return error(404, "claim not found")
+        except Conflict as exc:
+            return error(503, str(exc))
+        return JSONResponse({"ok": True, **result}, status_code=202)
 
     # -- admin -------------------------------------------------------------
     @admin_route
@@ -299,6 +342,30 @@ def create_app(
         return JSONResponse({"ok": True})
 
     @admin_route
+    async def admin_second_reading(request: Request) -> Response:
+        data = SecondReading.model_validate(await read_json(request))
+        return JSONResponse(repo.record_second_reading(claim_id_of(request), data.measured_value))
+
+    @admin_route
+    async def admin_auto_check(request: Request) -> Response:
+        return JSONResponse(repo.auto_publish(claim_id_of(request)))
+
+    @admin_route
+    async def admin_unhide(request: Request) -> Response:
+        return JSONResponse(repo.unhide(claim_id_of(request)))
+
+    @admin_route
+    async def admin_corrections(request: Request) -> Response:
+        status = request.query_params.get("status", "open")
+        if status not in ("open", "closed"):
+            raise _BadRequest("status must be open or closed")
+        return JSONResponse({"items": repo.list_corrections(status)})
+
+    @admin_route
+    async def admin_close_correction(request: Request) -> Response:
+        return JSONResponse(repo.close_correction(int(request.path_params["request_id"])))
+
+    @admin_route
     async def admin_approve(request: Request) -> Response:
         return JSONResponse(repo.approve(claim_id_of(request)))
 
@@ -321,6 +388,7 @@ def create_app(
         Route("/api/config", public_config, methods=["GET"]),
         Route("/api/claims", list_claims, methods=["GET"]),
         Route("/api/claims/{slug}", get_claim, methods=["GET"]),
+        Route("/api/corrections", submit_correction, methods=["POST"]),
         Route("/api/admin/claims", admin_list, methods=["GET"]),
         Route("/api/admin/claims", admin_create, methods=["POST"]),
         Route("/api/admin/claims/{claim_id:int}", admin_get, methods=["GET"]),
@@ -333,6 +401,11 @@ def create_app(
         Route("/api/admin/claims/{claim_id:int}/preapprove", admin_preapprove, methods=["POST"]),
         Route("/api/admin/claims/{claim_id:int}/reject", admin_reject, methods=["POST"]),
         Route("/api/admin/claims/{claim_id:int}/restore", admin_restore, methods=["POST"]),
+        Route("/api/admin/claims/{claim_id:int}/second-reading", admin_second_reading, methods=["POST"]),
+        Route("/api/admin/claims/{claim_id:int}/auto-check", admin_auto_check, methods=["POST"]),
+        Route("/api/admin/claims/{claim_id:int}/unhide", admin_unhide, methods=["POST"]),
+        Route("/api/admin/corrections", admin_corrections, methods=["GET"]),
+        Route("/api/admin/corrections/{request_id:int}/close", admin_close_correction, methods=["POST"]),
         Route("/api/admin/publish-due", admin_publish_due, methods=["POST"]),
         Route("/api/admin/schema", admin_schema, methods=["POST"]),
     ]

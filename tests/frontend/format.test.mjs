@@ -13,8 +13,8 @@ import {
 } from "../../public/assets/format.js";
 
 test("verdict labels", () => {
-  assert.equal(verdictLabel("matches"), "Matches");
-  assert.equal(verdictLabel("does_not_match"), "Doesn't match");
+  assert.equal(verdictLabel("matches"), "Data matches the claim");
+  assert.equal(verdictLabel("does_not_match"), "Data doesn't match the claim");
   assert.equal(verdictLabel("__proto__"), "Unknown");
   assert.equal(verdictLabel("constructor"), "Unknown");
   assert.equal(verdictClass("partly_matches"), "verdict-partly-matches");
@@ -55,6 +55,10 @@ test("routes", () => {
   assert.deepEqual(parseRoute("#/claim/%3Cscript%3E"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/claim/%E0%A4%A"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/other"), { name: "not_found" });
+  assert.deepEqual(parseRoute("#/corrections"), { name: "corrections" });
+  assert.deepEqual(parseRoute("#/correct/demo-alpha"), { name: "correct", slug: "demo-alpha" });
+  assert.deepEqual(parseRoute("#/correct/%3Cx%3E"), { name: "not_found" });
+  assert.deepEqual(parseRoute("#/correct/%E0%A4%A"), { name: "not_found" });
 });
 
 test("slugs", () => {

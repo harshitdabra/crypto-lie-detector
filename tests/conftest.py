@@ -32,7 +32,7 @@ def make_db(settings: Settings) -> Database:
     db = Database(settings.database_url)
     db.init_schema()
     if db.kind == "postgres":
-        db.execute("TRUNCATE claims, audit_log RESTART IDENTITY")
+        db.execute("TRUNCATE claims, audit_log, correction_requests RESTART IDENTITY")
     return db
 
 

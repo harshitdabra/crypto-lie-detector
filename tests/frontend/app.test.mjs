@@ -10,8 +10,13 @@ class FakeNode {
     this.attrs = {};
     this.className = "";
     this.text = "";
+    this.value = "";
+    this.listeners = {};
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(name, fn) { this.listeners[name] = fn; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   get textContent() {
@@ -30,6 +35,7 @@ class FakeText extends FakeNode {
 const appRoot = new FakeNode("main");
 const listeners = {};
 let responses = {};
+const sent = [];
 
 globalThis.Node = FakeNode;
 globalThis.document = {
@@ -42,7 +48,8 @@ globalThis.window = {
   addEventListener: (name, fn) => { listeners[name] = fn; },
   scrollTo: () => {},
 };
-globalThis.fetch = async (path) => {
+globalThis.fetch = async (path, opts = {}) => {
+  if (opts.method === "POST") sent.push({ path, body: JSON.parse(opts.body) });
   const key = Object.keys(responses).find((k) => path.startsWith(k));
   if (!key) return { ok: false, status: 404, json: async () => ({}) };
   const [status, body] = responses[key];
@@ -82,7 +89,7 @@ test("empty state", async () => {
   window.location.hash = "#/";
   await listeners.hashchange();
   await settle();
-  assert.match(appRoot.textContent, /No verdicts published yet/);
+  assert.match(appRoot.textContent, /No results published yet/);
 });
 
 test("list and claim pages render, text stays text, unsafe links are dropped", async () => {
@@ -93,8 +100,9 @@ test("list and claim pages render, text stays text, unsafe links are dropped", a
   window.location.hash = "#/";
   await listeners.hashchange();
   await settle();
-  assert.match(appRoot.textContent, /Matches/);
+  assert.match(appRoot.textContent, /Data matches the claim/);
   assert.match(appRoot.textContent, /DEMO/);
+  assert.match(appRoot.textContent, /not financial, investment or legal advice/);
 
   window.location.hash = "#/claim/demo-alpha";
   await listeners.hashchange();
@@ -104,6 +112,11 @@ test("list and claim pages render, text stays text, unsafe links are dropped", a
   assert.match(text, /1,040,000 tokens/);
   const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
   assert.ok(links.includes("https://example.com/e"));
+  assert.ok(links.includes("#/correct/demo-alpha")); // every result links to the correction form
+  assert.match(text, /quoted word for word/);
+  assert.match(text, /intent or honesty/);
+  assert.match(text, /Reviewed and published on/);
+  assert.doesNotMatch(text, /\b(lie|lied|fraud|scam)\b/i);
   assert.ok(!links.some((h) => h && (h.startsWith("javascript:") || h.startsWith("http:"))));
   for (const a of appRoot.findAll((n) => n.tagName === "a" && n.attrs.target === "_blank")) {
     assert.match(a.attrs.rel, /noopener/);
@@ -128,4 +141,62 @@ test("method page uses config", async () => {
   await settle();
   assert.match(appRoot.textContent, /within 12%/);
   assert.match(appRoot.textContent, /7 working days/);
+});
+
+test("method page explains what is published automatically", async () => {
+  responses = { "/api/config": [200, { auto_max_gap_pct: 150, reply_window_working_days: 5 }] };
+  window.location.hash = "#/method";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /published automatically only when they are clear-cut/);
+  assert.match(appRoot.textContent, /under 150%/);
+  assert.match(appRoot.textContent, /second time on a later day/);
+});
+
+test("an automatic result says so and shows the second reading", async () => {
+  const auto = { ...claim, auto_published: true, confirm_value: 1041000, confirm_at: "2026-02-02T00:00:00+00:00" };
+  responses = { "/api/claims/demo-alpha": [200, auto] };
+  window.location.hash = "#/claim/demo-alpha";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /Published automatically on/);
+  assert.match(appRoot.textContent, /Second reading/);
+  assert.match(appRoot.textContent, /1,041,000 tokens/);
+});
+
+test("correction form sends the request and reports a hidden page", async () => {
+  responses = {
+    "/api/claims/demo-alpha": [200, claim],
+    "/api/corrections": [202, { ok: true, hidden: true }],
+  };
+  window.location.hash = "#/correct/demo-alpha";
+  await listeners.hashchange();
+  await settle();
+  const byId = (id) => appRoot.findAll((n) => n.attrs.id === id)[0];
+  byId("kind").value = "takedown";
+  byId("relation").value = "project";
+  byId("name").value = "Ana";
+  byId("email").value = "ana@example.com";
+  byId("message").value = "The supply figure is out of date.";
+  const button = appRoot.findAll((n) => n.tagName === "button")[0];
+  await button.listeners.click();
+  await settle();
+  const req = sent.at(-1);
+  assert.equal(req.path, "/api/corrections");
+  assert.deepEqual(req.body, {
+    slug: "demo-alpha", kind: "takedown", relation: "project", name: "Ana",
+    email: "ana@example.com", message: "The supply figure is out of date.", website: "",
+  });
+  assert.match(appRoot.textContent, /taken off the site/);
+});
+
+test("corrections page and bad correction links", async () => {
+  window.location.hash = "#/corrections";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /never published/);
+  window.location.hash = "#/correct/Bad%20Slug";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /Page not found/);
 });

@@ -96,6 +96,11 @@ function claimCard(c, queue) {
     );
   } else if (queue === "published") {
     actions.push(el("button", { type: "button", onclick: () => act(() => api("POST", `/api/admin/claims/${c.id}/unapprove`, {}), "Unpublished.") }, "Unpublish"));
+  } else if (queue === "hidden") {
+    actions.push(
+      el("button", { type: "button", onclick: () => act(() => api("POST", `/api/admin/claims/${c.id}/unhide`, {}), "Shown again.") }, "Checked, show it again"),
+      c.approved ? el("button", { type: "button", onclick: () => act(() => api("POST", `/api/admin/claims/${c.id}/unapprove`, {}), "Unpublished.") }, "Unpublish") : null,
+    );
   } else {
     actions.push(el("button", { type: "button", onclick: () => act(() => api("POST", `/api/admin/claims/${c.id}/restore`, {}), "Restored.") }, "Restore"));
   }
@@ -103,15 +108,29 @@ function claimCard(c, queue) {
     el("div", { class: "card-top" },
       el("span", { class: `badge ${verdictClass(c.verdict)}` }, verdictLabel(c.verdict)),
       el("span", { class: "muted" }, CONFIDENCE_LABELS[c.confidence] ?? "No confidence set"),
-      c.origin === "auto" ? el("span", { class: "demo" }, "FOUND AUTOMATICALLY") : null),
+      c.origin === "auto" ? el("span", { class: "demo" }, c.auto_published ? "PUBLISHED AUTOMATICALLY" : "FOUND AUTOMATICALLY") : null),
     el("h2", {}, c.project_name),
     el("p", { class: "quote" }, `"${c.claim_quote}"`),
     el("p", {}, compareLine(c)),
     el("p", {}, c.verdict_summary),
+    c.hold_reason && !c.approved ? el("p", { class: "muted small" }, `Kept private: ${c.hold_reason}`) : null,
     el("details", {}, el("summary", {}, "Method and evidence"), el("p", { class: "pre" }, c.method),
       el("ul", {}, el("li", {}, link(c.source_url, "Source")), evidence.map((e, i) => el("li", {}, link(e, `Evidence ${i + 1}`))))),
     el("p", { class: "muted small" }, `${c.metric_label} · ${c.chain} · said ${formatDate(c.claim_date)}`),
     el("div", { class: "actions" }, actions),
+  );
+}
+
+function requestCard(r) {
+  return el("li", { class: "card" },
+    el("div", { class: "card-top" }, el("span", { class: "demo" }, r.kind.toUpperCase()),
+      el("span", { class: "muted" }, r.relation === "project" ? "Says they speak for the project" : "Not from the project")),
+    el("h2", {}, r.project_name ?? "Deleted claim"),
+    el("p", { class: "pre" }, r.message),
+    el("p", { class: "muted small" }, `${r.name} · ${r.email} · ${formatDate(r.created_at)}${r.hidden ? " · page hidden" : ""}`),
+    el("div", { class: "actions" },
+      r.hidden ? el("button", { type: "button", onclick: () => act(() => api("POST", `/api/admin/claims/${r.claim_id}/unhide`, {}), "Shown again.") }, "Checked, show the page again") : null,
+      el("button", { type: "button", onclick: () => act(() => api("POST", `/api/admin/corrections/${r.id}/close`, {}), "Request closed.") }, "Close request")),
   );
 }
 
@@ -141,12 +160,14 @@ function renderLogin(message) {
 async function render() {
   if (!looksLikeToken(token())) return renderLogin();
   let data;
+  let requests = [];
   try {
     if (!sessionStorage.getItem("cld_schema_ok")) {
       await api("POST", "/api/admin/schema", {}); // brings the database up to date; safe to repeat
       sessionStorage.setItem("cld_schema_ok", "1");
     }
     data = await api("GET", "/api/admin/claims");
+    requests = (await api("GET", "/api/admin/corrections"))?.items ?? [];
     const cfg = await fetch("/api/config", { credentials: "omit" }).then((r) => r.json()).catch(() => null);
     if (cfg?.reply_window_working_days) replyDays = cfg.reply_window_working_days;
   } catch (err) {
@@ -160,7 +181,11 @@ async function render() {
       el("button", { type: "button", onclick: () => act(() => api("POST", "/api/admin/publish-due", {}), "Checked for claims ready to publish.") }, "Publish what's due now"),
       " ",
       el("button", { type: "button", onclick: () => { sessionStorage.removeItem(TOKEN_KEY); renderLogin(); } }, "Lock")),
-    section("Needs your review", g.review, "review", "Nothing new to review."),
+    el("section", {},
+      el("h2", {}, `Correction requests (${requests.length})`),
+      requests.length ? el("ul", { class: "cards" }, requests.map(requestCard)) : el("p", { class: "muted" }, "No open requests.")),
+    section("Hidden after a correction request", g.hidden, "hidden", "Nothing hidden."),
+    section("Kept private (optional review)", g.review, "review", "Nothing kept private."),
     section("Approved, waiting for the reply window", g.waiting, "waiting", "None waiting."),
     section("Published", g.published, "published", "Nothing published yet."),
     section("Rejected", g.rejected, "rejected", "None rejected."),

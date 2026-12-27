@@ -1,9 +1,9 @@
 // Pure helpers. No DOM, so they can be tested with node --test.
 
 export const VERDICT_LABELS = Object.freeze({
-  matches: "Matches",
-  partly_matches: "Partly matches",
-  does_not_match: "Doesn't match",
+  matches: "Data matches the claim",
+  partly_matches: "Data partly matches the claim",
+  does_not_match: "Data doesn't match the claim",
   cannot_verify: "Can't verify",
 });
 
@@ -14,7 +14,7 @@ export const CONFIDENCE_LABELS = Object.freeze({
 });
 
 export const REPLY_LABELS = Object.freeze({
-  not_contacted: "Project not contacted yet",
+  not_contacted: "No reply on file. The project can reply using the link below.",
   awaiting_reply: "Waiting for the project to reply",
   replied: "Project replied",
   no_reply: "Project did not reply in time",
@@ -74,6 +74,17 @@ export function parseRoute(hash) {
   const path = (hash || "").replace(/^#/, "") || "/";
   if (path === "/" || path === "") return { name: "list" };
   if (path === "/method") return { name: "method" };
+  if (path === "/corrections") return { name: "corrections" };
+  const c = path.match(/^\/correct\/([^/?#]+)$/);
+  if (c) {
+    let slug;
+    try {
+      slug = decodeURIComponent(c[1]);
+    } catch {
+      return { name: "not_found" };
+    }
+    return isValidSlug(slug) ? { name: "correct", slug } : { name: "not_found" };
+  }
   const m = path.match(/^\/claim\/([^/?#]+)$/);
   if (m) {
     let slug;

@@ -64,3 +64,28 @@ def test_frontend_labels_are_clean():
 
 def test_stems_listed():
     assert set(BLOCKED_STEMS) == {"fraud", "scam", "fake", "lie"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "they misled holders", "misleading supply", "a rug pull", "rugpull", "the team rugged",
+        "price manipulation", "a ponzi", "stolen funds", "dishonest team", "illegal sale",
+        "false claims", "falsely said", "deceptive", "they cheated", "defrauded",
+    ],
+)
+def test_intent_words_found(text):
+    assert find_blocked_words(text)
+
+
+@pytest.mark.parametrize("text", ["stealth launch", "falsehood-free", "illegible", "the claim is not true to the data"])
+def test_intent_check_leaves_plain_words(text):
+    assert find_blocked_words(text) == []
+
+
+def test_site_copy_is_clean():
+    for rel in ("public/index.html", "public/assets/app.js", "README.md"):
+        text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+        # the site name is the one place these words may appear
+        text = text.replace("Crypto Lie Detector", "").replace("crypto-lie-detector", "")
+        assert find_blocked_words(text) == [], (rel, find_blocked_words(text))

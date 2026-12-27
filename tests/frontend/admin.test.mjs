@@ -20,6 +20,14 @@ test("groups claims into queues", () => {
   assert.deepEqual(g.waiting.map((c) => c.id), [2]);
   assert.deepEqual(g.published.map((c) => c.id), [3]);
   assert.deepEqual(g.rejected.map((c) => c.id), [4]);
+  assert.deepEqual(g.hidden, []);
+});
+
+test("a hidden claim goes to its own queue, even when published", () => {
+  const g = groupClaims([{ ...base, id: 5, approved: true, hidden: true }, { ...base, id: 6, hidden: true, rejected: true }]);
+  assert.deepEqual(g.hidden.map((c) => c.id), [5]);
+  assert.deepEqual(g.published, []);
+  assert.deepEqual(g.rejected.map((c) => c.id), [6]);
   assert.deepEqual(groupClaims("junk").review, []);
 });
 

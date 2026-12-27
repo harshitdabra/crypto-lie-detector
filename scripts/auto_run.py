@@ -1,6 +1,6 @@
 """Find, measure and queue new claims. Run by the scheduled GitHub Actions job.
 
-    python scripts/auto_run.py              # full run, sends claims to the site for review
+    python scripts/auto_run.py              # full run; the site publishes clear-cut results, keeps the rest private
     python scripts/auto_run.py --dry-run    # no site needed; prints counts
     python scripts/auto_run.py --dry-run --show   # also prints the drafts (local use only)
 

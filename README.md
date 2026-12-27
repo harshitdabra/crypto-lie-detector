@@ -1,13 +1,13 @@
 # Crypto Lie Detector
 
-Crypto projects say things like "our supply is fixed at 1,000,000 tokens". This site takes the claim, checks the real number, and shows how close it was.
+Crypto projects and news reports share figures like "the supply is fixed at 1,000,000 tokens". This site takes the figure, reads the same number on-chain, and shows how close the two are, with links to both.
 
-- 10% off or less: matches
-- up to 30% off: partly matches
-- more than 30% off: doesn't match
+- 10% off or less: data matches the claim
+- up to 30% off: data partly matches the claim
+- more than 30% off: data doesn't match the claim
 - not enough to go on: can't verify
 
-I review every claim before it goes up, and the project gets 5 working days to reply first.
+Results only describe numbers. Every page shows the quote and its source, the method, the time of the reading, the raw figures, links to the on-chain record, a disclaimer, and a link to ask for a correction or takedown.
 
 ## Run it
 
@@ -28,7 +28,17 @@ Settings are in `.env.example`. Adding and approving claims is done with `script
 
 ## Automatic checks
 
-A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured on-chain (supply, hard caps, total burns, treasury holdings, TVL), measures them and adds them to the review queue. Nothing goes public until I approve it on `/admin.html`, and never before the project's reply window ends.
+A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured on-chain (supply, hard caps, total burns, treasury holdings, TVL) and measures them. The site then decides on its own what to publish (`backend/autopublish.py`). A result goes public by itself only if all of this is true:
+
+- it is one direct reading from a token contract or wallet (not a sum of wallets, not TVL)
+- confidence is high, which means the project is in `data/watchlist.json` and the figure is exact
+- there is a link to the claim and a link to the on-chain record (set `EXPLORER_URL_<CHAIN>`)
+- the gap is under 200% (`AUTO_MAX_GAP_PCT`), the reading is within 7 days of the claim, and no text uses words about intent
+- a result that says a figure is off was read again on a later day and both readings agree
+
+Everything else stays private, with the reason shown on `/admin.html`. Reviewing it there is optional.
+
+Anyone can use the form on a result's page. A correction or takedown request hides the page straight away until you look at it on `/admin.html`. Set `AUTO_PUBLISH=0` on the site to stop automatic publishing at any time.
 
 Projects with published treasury or burn addresses can be listed in `data/watchlist.json`:
 

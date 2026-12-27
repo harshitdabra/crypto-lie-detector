@@ -33,7 +33,7 @@ def test_approved_claim_shown_without_private_fields(client, auth):
     items = client.get("/api/claims").json()["items"]
     assert len(items) == 1
     item = items[0]
-    assert item["verdict"] == "matches" and item["verdict_label"] == "Matches"
+    assert item["verdict"] == "matches" and item["verdict_label"] == "Data matches the claim"
     for hidden in ("id", "approved", "force_cannot_verify", "created_at", "updated_at"):
         assert hidden not in item
     detail = client.get("/api/claims/test-project-supply")

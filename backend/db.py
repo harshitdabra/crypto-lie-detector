@@ -115,6 +115,11 @@ class Database:
         ("preapproved", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ("rejected", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ("origin", "TEXT NOT NULL DEFAULT 'manual'"),
+        ("hidden", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("auto_published", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("hold_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("confirm_value", "DOUBLE PRECISION"),
+        ("confirm_at", "TEXT"),
     )
     _METRIC_CHECK = (
         "CHECK (metric IN ('manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap', "
