@@ -1,0 +1,152 @@
+"""A watchlist that fills itself on every run, so no project has to be added by hand.
+
+Two free public lists from a market-data service, set as https addresses:
+- TOP_COINS_URLS: coins ranked by market value ([{"id", "symbol", "name"}, ...]),
+  one address per page.
+- COIN_PLATFORMS_URL: every coin with its contract address on each chain
+  ([{"id", "symbol", "name", "platforms": {chain: address}}, ...]).
+
+Rules, so an address is only used when it can be trusted:
+- Only coins that live on exactly one chain are taken. For a coin spread over
+  several chains, the supply on one chain is not the whole supply.
+- The address must be valid for that chain.
+- Before a claim is measured, the contract itself is checked on-chain (its
+  symbol must match, or for Solana the mint must exist). See verify_contract.
+- Coins in the top list count as listed projects (high confidence possible).
+  Other coins can still be matched to a claim, but only with lower
+  confidence, so their results stay private.
+- A project in data/watchlist.json always wins over an automatic entry.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ..config import Settings
+from ..measure import evm, solana
+from ..measure.dispatch import Readers, _evm_address
+from ..measure.evm import MeasureError
+from ..models import address_fits_chain
+from ..net import FetchError, GetBytes, get_bytes, get_json
+from .registry import SYMBOL_RE, Project
+
+# Platform names used by the market-data lists, mapped to the chain names used here.
+PLATFORM_CHAINS = {
+    "ethereum": "ethereum",
+    "solana": "solana",
+    "tron": "tron",
+    "binance-smart-chain": "bsc",
+    "base": "base",
+    "arbitrum-one": "arbitrum",
+    "polygon-pos": "polygon",
+}
+MAX_TOP_BYTES = 5_000_000
+MAX_PLATFORMS_BYTES = 40_000_000
+NAME_RE = re.compile(r"^[^\x00-\x1f<>]{2,80}$")
+
+
+def _single_chain(platforms: Any) -> tuple[str, str] | None:
+    """(chain, address) for a coin that lives on exactly one chain, else None."""
+    if not isinstance(platforms, dict):
+        return None
+    filled = {k: v for k, v in platforms.items() if isinstance(k, str) and k and isinstance(v, str) and v.strip()}
+    if len(filled) != 1:
+        return None
+    (platform, address), = filled.items()
+    chain = PLATFORM_CHAINS.get(platform)
+    address = address.strip()
+    if chain is None or not address_fits_chain(address, chain):
+        return None
+    if chain == "tron" and not address.startswith("T"):
+        return None
+    return chain, (address.lower() if address.startswith("0x") else address)
+
+
+def parse_top(data: Any) -> list[str]:
+    """Coin ids from a ranked list, best first."""
+    if not isinstance(data, list):
+        return []
+    return [c["id"] for c in data[:1000] if isinstance(c, dict) and isinstance(c.get("id"), str)]
+
+
+def build_projects(top_ids: list[str], platforms: Any, top_size: int) -> list[Project]:
+    """Projects from the platforms list. Coins in the first top_size of top_ids are listed projects."""
+    if not isinstance(platforms, list):
+        return []
+    top = set(top_ids[:top_size])
+    out: list[Project] = []
+    for coin in platforms[:100_000]:
+        if not isinstance(coin, dict):
+            continue
+        cid, sym, name = coin.get("id"), coin.get("symbol"), coin.get("name")
+        if not (isinstance(cid, str) and isinstance(sym, str) and isinstance(name, str)):
+            continue
+        if not SYMBOL_RE.match(sym) or not NAME_RE.match(name.strip()):
+            continue
+        found = _single_chain(coin.get("platforms"))
+        if found is None:
+            continue
+        chain, address = found
+        out.append(Project(
+            name=name.strip(), symbol=sym.upper(), chain=chain, token=address,
+            aliases=(cid,) if cid.replace("-", " ") != name.strip().lower() else (),
+            from_watchlist=cid in top, auto=True,
+        ))
+    return out
+
+
+def merge(hand: list[Project], auto: list[Project]) -> tuple[list[Project], list[Project]]:
+    """(watchlist, extra tokens). Hand entries win; a symbol held by a hand entry is never added again."""
+    taken_symbols = {p.symbol.upper() for p in hand}
+    taken_tokens = {(p.chain, p.token) for p in hand if p.token}
+    listed = list(hand)
+    extra: list[Project] = []
+    for p in auto:
+        if p.symbol.upper() in taken_symbols or (p.chain, p.token) in taken_tokens:
+            continue
+        (listed if p.from_watchlist else extra).append(p)
+    return listed, extra
+
+
+def load(top_urls: list[str], platforms_url: str | None, top_size: int,
+         getter: GetBytes = get_bytes) -> tuple[list[Project], int]:
+    """Automatic projects and how many of the lists failed to load."""
+    failed = 0
+    top_ids: list[str] = []
+    for url in top_urls:
+        try:
+            top_ids += parse_top(get_json(url, 30.0, MAX_TOP_BYTES, getter))
+        except FetchError:
+            failed += 1
+    if not platforms_url:
+        return [], failed
+    try:
+        platforms = get_json(platforms_url, 60.0, MAX_PLATFORMS_BYTES, getter)
+    except FetchError:
+        return [], failed + 1
+    return build_projects(top_ids, platforms, top_size), failed
+
+
+def verify_contract(project: Project, settings: Settings, readers: Readers, cache: dict | None = None) -> bool:
+    """Check on-chain that an automatic entry's address is really that token. Hand entries always pass."""
+    if not project.auto:
+        return True
+    key = (project.chain, project.token)
+    if cache is not None and key in cache:
+        return cache[key]
+    ok = False
+    url = settings.rpc_url_for(project.chain)
+    if url and project.token:
+        try:
+            if project.chain == "solana":
+                ok = solana.read_total_supply(url, project.token, settings.rpc_timeout_seconds, readers.rpc) > 0
+            else:
+                symbol = evm.read_symbol(url, _evm_address(project.chain, project.token),
+                                         settings.rpc_timeout_seconds, readers.rpc)
+                ok = symbol.upper() == project.symbol.upper()
+        except MeasureError:
+            ok = False
+    if cache is not None:
+        cache[key] = ok
+    return ok

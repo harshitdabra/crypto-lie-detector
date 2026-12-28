@@ -31,7 +31,7 @@ Settings are in `.env.example`. Adding and approving claims is done with `script
 A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured on-chain (supply, hard caps, total burns, treasury holdings, TVL) and measures them. The site then decides on its own what to publish (`backend/autopublish.py`). A result goes public by itself only if all of this is true:
 
 - it is one direct reading from a token contract or wallet (not a sum of wallets, not TVL)
-- confidence is high, which means the project is in `data/watchlist.json` and the figure is exact
+- confidence is high, which means the project is on the watchlist (filled automatically, or listed by hand), it is named in the claim, and the figure is exact
 - there is a link to the claim and a link to the on-chain record (set `EXPLORER_URL_<CHAIN>`)
 - the gap is under 200% (`AUTO_MAX_GAP_PCT`), the reading is within 7 days of the claim, and no text uses words about intent
 - a result that says a figure is off was read again on a later day and both readings agree
@@ -40,7 +40,7 @@ Everything else stays private, with the reason shown on `/admin.html`. Reviewing
 
 Anyone can use the form on a result's page. A correction or takedown request hides the page straight away until you look at it on `/admin.html`. Set `AUTO_PUBLISH=0` on the site to stop automatic publishing at any time.
 
-Projects with published treasury or burn addresses can be listed in `data/watchlist.json`:
+The watchlist fills itself on every run: the top 250 coins by market value (`TOP_COINS_URLS`, `COIN_PLATFORMS_URL`) that live on one chain are added, and each contract is checked on-chain before a claim about it is measured (its symbol must match). Nothing has to be added by hand. Projects with published treasury or burn addresses can still be listed in `data/watchlist.json`, and those entries always win:
 
 ```json
 {"projects": [{"name": "Example", "symbol": "EXM", "chain": "ethereum", "token": "0x...",

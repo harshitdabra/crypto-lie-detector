@@ -1,8 +1,10 @@
 """Who a claim is about, and which on-chain addresses belong to them.
 
-Two sources, both public:
-- data/watchlist.json: projects you list by hand, with their token, and the
+Three sources, all public:
+- data/watchlist.json: projects listed by hand, with their token, and the
   treasury and burn addresses the project itself has published.
+- The automatic list (autolist.py), rebuilt on every run from free public
+  coin lists, with each contract checked on-chain before it is used.
 - Token lists in the common JSON format ({"tokens": [{chainId, address,
   symbol, name}]}), from TOKEN_LIST_URLS.
 
@@ -45,6 +47,7 @@ class Project:
     burn: tuple[str, ...] = ()
     tvl_ref: str | None = None
     from_watchlist: bool = True
+    auto: bool = False  # came from the automatic list, so its contract is checked on-chain before use
 
     def named_in(self, sentence: str) -> bool:
         return any(_word_in(n, sentence) for n in (self.name, *self.aliases) if len(n) >= 3)
@@ -130,6 +133,7 @@ class Registry:
     watchlist: list[Project] = field(default_factory=list)
     tokens: list[Project] = field(default_factory=list)
     tvl_protocols: list[dict[str, str]] = field(default_factory=list)
+    verified: dict = field(default_factory=dict)  # on-chain contract checks already done this run
 
     def project_for(self, symbol: str | None, sentence: str) -> Project | None:
         """The one project the sentence is about, or None when it isn't clear."""
@@ -145,7 +149,7 @@ class Registry:
             return named[0]
         if not symbol:
             return None
-        listed = {(p.chain, p.token): p for p in self.tokens if p.symbol == symbol}
+        listed = {(p.chain, p.token): p for p in self.tokens if p.symbol.upper() == symbol.upper()}
         options = list(listed.values())
         if len(options) > 1:
             options = [p for p in options if p.named_in(sentence)]

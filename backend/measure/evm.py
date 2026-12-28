@@ -19,6 +19,7 @@ SEL_TOTAL_SUPPLY = "0x18160ddd"
 SEL_DECIMALS = "0x313ce567"
 SEL_BALANCE_OF = "0x70a08231"
 SEL_CAP = "0x355274ea"
+SEL_SYMBOL = "0x95d89b41"
 
 
 class MeasureError(Exception):
@@ -112,3 +113,28 @@ def read_native_balance(
     if not isinstance(result, str) or not re.fullmatch(r"0x[0-9a-fA-F]{1,64}", result):
         raise MeasureError("unexpected RPC result")
     return int(result, 16) / (10 ** decimals)
+
+
+def read_symbol(url: str, token: str, timeout: float = 10.0, transport: Transport = _http_transport) -> str:
+    """symbol() of a token, as a string. Handles the usual string return and old bytes32 tokens."""
+    token = _check_address(token)
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": token, "data": SEL_SYMBOL}, "latest"]}
+    reply = transport(url, payload, timeout)
+    if not isinstance(reply, dict) or "error" in reply:
+        raise MeasureError("RPC returned an error")
+    result = reply.get("result")
+    if not isinstance(result, str) or not re.fullmatch(r"0x(?:[0-9a-fA-F]{2}){1,512}", result):
+        raise MeasureError("unexpected RPC result")
+    raw = bytes.fromhex(result[2:])
+    try:
+        if len(raw) == 32:  # bytes32 symbol
+            text = raw.rstrip(b"\x00").decode("utf-8")
+        else:
+            offset = int.from_bytes(raw[0:32], "big")
+            length = int.from_bytes(raw[offset:offset + 32], "big")
+            if offset + 32 + length > len(raw) or length > 64:
+                raise MeasureError("unexpected RPC result")
+            text = raw[offset + 32:offset + 32 + length].decode("utf-8")
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise MeasureError("unexpected RPC result") from exc
+    return text.strip()

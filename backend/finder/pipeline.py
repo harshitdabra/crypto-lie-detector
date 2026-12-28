@@ -18,6 +18,7 @@ from ..config import Settings
 from ..measure.dispatch import NotMeasurable, Readers, measure
 from ..measure.evm import MeasureError
 from ..verdict import deviation_pct
+from .autolist import verify_contract
 from .extract import Candidate
 from .feeds import FeedItem
 from .registry import NATIVE_SYMBOLS, Project, Registry
@@ -66,6 +67,8 @@ def confidence(project: Project | None, cand: Candidate, cap_fallback: bool) -> 
     level = 3
     if project is not None and not project.from_watchlist:
         level -= 1
+    if project is not None and project.auto and not project.named_in(cand.sentence):
+        level -= 1  # an automatic entry matched on ticker alone needs the name too for high confidence
     if cand.kind in ("treasury", "tvl") or cap_fallback:
         level = min(level, 2)
     if cand.approx:
@@ -142,6 +145,8 @@ def build(
         project = project or registry.project_for(cand.symbol, cand.sentence)
         if project is None:
             return skip("project or token not clear")
+        if not verify_contract(project, settings, readers, registry.verified):
+            return skip("contract check failed")
         chain = project.chain
         cname = CHAIN_NAMES.get(chain, chain)
         symbol = cand.symbol or project.symbol

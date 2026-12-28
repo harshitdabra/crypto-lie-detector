@@ -228,3 +228,34 @@ def test_open_requests_are_counted(client, auth, watchlist, settings, monkeypatc
         "email": "ana@example.com", "message": "Please remove this page for now."})
     report = run_at(api, watchlist, settings, NOW, rpc_supply(1_020_000))
     assert report.requests_open == 1
+
+
+def test_self_filling_watchlist_publishes_with_no_hand_entries(client, auth, tmp_path, settings, monkeypatch):
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://rpc.example")
+    monkeypatch.setenv("EXPLORER_URL_ETHEREUM", "https://chain-record.example/token/{address}")
+    clock(monkeypatch, "2026-12-27T06:00:00+00:00")
+    empty = tmp_path / "empty.json"
+    empty.write_text('{"projects": []}')
+    top = json.dumps([{"id": "example-labs"}]).encode()
+    platforms = json.dumps([{"id": "example-labs", "symbol": "exm", "name": "Example Labs",
+                             "platforms": {"ethereum": TOKEN}}]).encode()
+
+    def http(url, timeout, max_bytes):
+        return {"https://lists.example/top": top, "https://lists.example/platforms": platforms}.get(url, FEED)
+
+    def rpc_with_symbol(url, payload, timeout):
+        data = payload["params"][0]["data"]
+        if data.startswith(evm.SEL_SYMBOL):
+            word = b"EXM".hex().ljust(64, "0")
+            return {"result": "0x" + (32).to_bytes(32, "big").hex() + (3).to_bytes(32, "big").hex() + word}
+        return rpc_supply(1_020_000)(url, payload, timeout)
+
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    report = run(
+        settings=settings, api=api, readers=Readers(rpc=rpc_with_symbol, http=http),
+        feeds=["https://feeds.example/rss"], token_lists=[], watchlist_path=empty, now=NOW,
+        top_coin_urls=["https://lists.example/top"], platforms_url="https://lists.example/platforms",
+    )
+    assert report.errors == [] and report.listed_projects == 1 and report.auto_published == 1
+    (item,) = client.get("/api/claims").json()["items"]
+    assert item["token_address"] == TOKEN and item["confidence"] == "high"

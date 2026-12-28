@@ -1,3 +1,22 @@
 {
-  "projects": []
+  "projects": [
+    {
+      "name": "JustLend DAO",
+      "symbol": "JST",
+      "chain": "tron",
+      "token": "TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9",
+      "aliases": ["JustLend", "JUST DAO", "JUST Network"],
+      "treasury": [],
+      "burn": []
+    },
+    {
+      "name": "Pump.fun",
+      "symbol": "PUMP",
+      "chain": "solana",
+      "token": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+      "aliases": ["pumpfun"],
+      "treasury": [],
+      "burn": []
+    }
+  ]
 }

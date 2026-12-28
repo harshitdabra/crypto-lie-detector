@@ -43,6 +43,8 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           CLAIM_FEEDS: ${{ secrets.CLAIM_FEEDS }}
           TOKEN_LIST_URLS: ${{ secrets.TOKEN_LIST_URLS }}
+          TOP_COINS_URLS: ${{ secrets.TOP_COINS_URLS }}
+          COIN_PLATFORMS_URL: ${{ secrets.COIN_PLATFORMS_URL }}
           TVL_API_URL: ${{ secrets.TVL_API_URL }}
           RPC_URL_ETHEREUM: ${{ secrets.RPC_URL_ETHEREUM }}
           RPC_URL_BSC: ${{ secrets.RPC_URL_BSC }}

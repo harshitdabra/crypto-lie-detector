@@ -28,6 +28,7 @@ from ..autopublish import needs_second_reading
 from ..measure.dispatch import NotMeasurable, Readers, measure
 from ..measure.evm import MeasureError
 from ..models import ClaimCreate
+from . import autolist
 from .extract import extract
 from .feeds import fetch_recent
 from .pipeline import build
@@ -88,6 +89,7 @@ class RunReport:
     feeds: int = 0
     feeds_failed: int = 0
     lists_failed: int = 0
+    listed_projects: int = 0
     items: int = 0
     candidates: int = 0
     stored: int = 0
@@ -105,6 +107,7 @@ class RunReport:
     def lines(self) -> list[str]:
         out = [
             f"feeds read: {self.feeds - self.feeds_failed} of {self.feeds}",
+            f"projects on the watchlist this run: {self.listed_projects}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -131,6 +134,8 @@ def run(
     feeds: list[str] | None = None,
     token_lists: list[str] | None = None,
     watchlist_path: Path | None = None,
+    top_coin_urls: list[str] | None = None,
+    platforms_url: str | None = None,
     max_age_days: int | None = None,
     max_claims: int | None = None,
     now: datetime | None = None,
@@ -160,8 +165,17 @@ def run(
         queue = [c for c in body.get("items", []) if isinstance(c, dict)]
         known = {c.get("slug") for c in queue}
 
-    registry = Registry(watchlist=load_watchlist(watchlist_path))
+    top_coin_urls = env_list("TOP_COINS_URLS") if top_coin_urls is None else top_coin_urls
+    if platforms_url is None:
+        platforms_url = next(iter(env_list("COIN_PLATFORMS_URL")), None)
+    top_size = int(os.environ.get("AUTO_WATCHLIST_SIZE", "250") or 250)
+    auto_projects, auto_failed = autolist.load(top_coin_urls, platforms_url, top_size, readers.http)
+    listed, extra = autolist.merge(load_watchlist(watchlist_path), auto_projects)
+    registry = Registry(watchlist=listed)
     registry.tokens, report.lists_failed = load_token_lists(token_lists, readers.http)
+    registry.tokens = extra + registry.tokens
+    report.lists_failed += auto_failed
+    report.listed_projects = len(listed)
     if settings.tvl_api_url():
         try:
             registry.tvl_protocols = tvl_reader.list_protocols(settings.tvl_api_url(), getter=readers.http)

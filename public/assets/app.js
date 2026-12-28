@@ -173,7 +173,7 @@ async function renderMethod() {
       el("p", {}, "Results are published automatically only when they are clear-cut. All of these must be true:"),
       el("ul", {},
         el("li", {}, "The number is one direct reading from a token contract or wallet, not an estimate or a total from an outside tracker."),
-        el("li", {}, "The project's contract address comes from a checked list, and the claim names an exact figure."),
+        el("li", {}, "The project's contract address comes from a public list and is checked on-chain, and the claim names an exact figure."),
         el("li", {}, "There is a link to the claim and a link to the on-chain record, so anyone can check both."),
         el("li", {}, `The gap is under ${maxGap}%. Bigger gaps are more often a reading mistake, so they are held back.`),
         el("li", {}, "A result that says a figure is off is read a second time on a later day, and both readings must agree."),
