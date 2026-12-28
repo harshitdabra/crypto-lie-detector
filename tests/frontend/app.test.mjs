@@ -200,3 +200,31 @@ test("corrections page and bad correction links", async () => {
   await settle();
   assert.match(appRoot.textContent, /Page not found/);
 });
+
+test("supply board lists matched tokens with their sources", async () => {
+  responses = {
+    "/api/supply": [200, { total: 1, items: [{
+      symbol: "ONDO", name: "Ondo", chain: "ethereum", token_address: "0x" + "1".repeat(40),
+      listed_max: 10000000000, listed_total: 10000000000, contract_supply: 10000000000, status: "within_max",
+      links: ["https://a.example/coins/ondo", "https://b.example/ondo", "javascript:alert(1)"], checked_on: "2026-12-28",
+    }] }],
+  };
+  window.location.hash = "#/supply";
+  await listeners.hashchange();
+  await settle();
+  const text = appRoot.textContent;
+  assert.match(text, /Ondo \(ONDO\)/);
+  assert.match(text, /10,000,000,000/);
+  assert.match(text, /1 tokens matched/);
+  const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
+  assert.ok(links.includes("https://a.example/coins/ondo"));
+  assert.ok(!links.some((h) => h && h.startsWith("javascript:")));
+});
+
+test("empty supply board", async () => {
+  responses = { "/api/supply": [200, { total: 0, items: [] }] };
+  window.location.hash = "#/supply";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /hasn't finished yet/);
+});

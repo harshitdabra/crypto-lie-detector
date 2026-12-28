@@ -21,6 +21,7 @@ Rules, so an address is only used when it can be trusted:
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 from ..config import Settings
@@ -110,11 +111,13 @@ def merge(hand: list[Project], auto: list[Project]) -> tuple[list[Project], list
 
 
 def fetch_lists(top_urls: list[str], platforms_url: str | None,
-                getter: GetBytes = get_bytes) -> tuple[list[dict], Any, int]:
+                getter: GetBytes = get_bytes, pause: float = 0.0) -> tuple[list[dict], Any, int]:
     """(ranked rows, platforms list or None, how many lists failed to load)."""
     failed = 0
     rows: list[dict] = []
-    for url in top_urls:
+    for i, url in enumerate(top_urls):
+        if i and pause:
+            time.sleep(pause)  # free lists allow only a few calls a minute
         try:
             data = get_json(url, 30.0, MAX_TOP_BYTES, getter)
         except FetchError:

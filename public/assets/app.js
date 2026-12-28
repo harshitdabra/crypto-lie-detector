@@ -196,6 +196,35 @@ async function renderMethod() {
   );
 }
 
+async function renderSupply() {
+  const data = await getJson("/api/supply");
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const checked = items.length ? formatDate(items[0].checked_on) : "";
+  show(
+    el("section", {},
+      el("h1", {}, "Supply check"),
+      el("p", {}, "Each day the supply that two public market-data listings show for the top coins is compared with the supply in the token contract itself. These tokens matched: the contract holds no more than the listed maximum, or, where no maximum is listed, is within 10% of the listed total."),
+      items.length
+        ? el("p", { class: "muted" }, `${items.length} tokens matched on ${checked}. Tokens that live on several chains, or that the two listings disagree on, are left out.`)
+        : el("p", { class: "muted" }, "The first daily check hasn't finished yet."),
+      items.length ? el("div", { class: "table-wrap" }, el("table", { class: "supply" },
+        el("thead", {}, el("tr", {}, ["Token", "Chain", "Listed maximum", "Listed total", "In the contract", "Sources"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, items.map((r) => el("tr", {},
+          el("td", {}, `${r.name} (${r.symbol})`),
+          el("td", {}, r.chain),
+          el("td", {}, typeof r.listed_max === "number" ? formatNumber(r.listed_max) : "None listed"),
+          el("td", {}, typeof r.listed_total === "number" ? formatNumber(r.listed_total) : "None listed"),
+          el("td", {}, formatNumber(r.contract_supply)),
+          el("td", {}, (Array.isArray(r.links) ? r.links : []).flatMap((link, i) =>
+            [i ? " · " : "", externalLink(link, ["Listing 1", "Listing 2", "Contract"][i] ?? `Source ${i + 1}`)])),
+        ))),
+      )) : null,
+      el("p", { class: "muted small" }, "Contract supply leaves out tokens held at the standard burn addresses when compared with a listed total, the way listings count them."),
+      disclaimer(),
+    ),
+  );
+}
+
 function renderCorrections() {
   show(
     el("section", { class: "method" },
@@ -292,6 +321,7 @@ async function route() {
     else if (r.name === "claim") await renderClaim(r.slug);
     else if (r.name === "method") await renderMethod();
     else if (r.name === "corrections") renderCorrections();
+    else if (r.name === "supply") await renderSupply();
     else if (r.name === "correct") await renderCorrect(r.slug);
     else renderNotFound();
   } catch {

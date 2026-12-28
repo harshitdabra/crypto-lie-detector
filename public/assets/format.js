@@ -75,6 +75,7 @@ export function parseRoute(hash) {
   if (path === "/" || path === "") return { name: "list" };
   if (path === "/method") return { name: "method" };
   if (path === "/corrections") return { name: "corrections" };
+  if (path === "/supply") return { name: "supply" };
   const c = path.match(/^\/correct\/([^/?#]+)$/);
   if (c) {
     let slug;

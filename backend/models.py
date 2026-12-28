@@ -235,6 +235,61 @@ class CorrectionCreate(_Strict):
         return _plain_text(v, "message")
 
 
+class SupplyRow(_Strict):
+    symbol: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=120)
+    chain: str = Field(min_length=2, max_length=32)
+    token_address: str
+    listed_max: float | None = None
+    listed_total: float | None = None
+    contract_supply: float
+    status: Literal["within_max", "matches_total"]
+    links: list[str] = Field(min_length=1, max_length=3)
+    checked_on: str
+
+    @field_validator("chain")
+    @classmethod
+    def _chain(cls, v: str) -> str:
+        if not CHAIN_RE.match(v):
+            raise ValueError("bad chain")
+        return v
+
+    @field_validator("listed_max", "listed_total", "contract_supply")
+    @classmethod
+    def _finite(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or v < 0):
+            raise ValueError("number must be finite, zero or more")
+        return v
+
+    @field_validator("links")
+    @classmethod
+    def _links(cls, v: list[str]) -> list[str]:
+        return [validate_https_url(x) for x in v]
+
+    @field_validator("checked_on")
+    @classmethod
+    def _date(cls, v: str) -> str:
+        return validate_iso_date(v)
+
+    @field_validator("symbol", "name")
+    @classmethod
+    def _plain(cls, v: str) -> str:
+        if any(ord(ch) < 32 for ch in v) or "<" in v or ">" in v:
+            raise ValueError("plain text only")
+        return v
+
+    @model_validator(mode="after")
+    def _address(self) -> "SupplyRow":
+        if not address_fits_chain(self.token_address, self.chain):
+            raise ValueError("token_address doesn't fit the chain")
+        return self
+
+
+class SupplyUpload(_Strict):
+    replace: bool = False
+    rows: list[SupplyRow] = Field(max_length=50)
+
+
 class SecondReading(_Strict):
     measured_value: float
 

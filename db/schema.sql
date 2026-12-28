@@ -64,6 +64,22 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 CREATE INDEX IF NOT EXISTS idx_audit_claim ON audit_log (claim_id);
 
+-- Verified-supply board: tokens whose contract supply matches what two listings show.
+-- Replaced as a whole by every daily run.
+CREATE TABLE IF NOT EXISTS supply_checks (
+    id              BIGSERIAL PRIMARY KEY,
+    symbol          TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    chain           TEXT NOT NULL,
+    token_address   TEXT NOT NULL,
+    listed_max      DOUBLE PRECISION,
+    listed_total    DOUBLE PRECISION,
+    contract_supply DOUBLE PRECISION NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('within_max', 'matches_total')),
+    links           TEXT NOT NULL DEFAULT '[]',
+    checked_on      TEXT NOT NULL
+);
+
 -- Correction, reply and takedown requests sent from the public site.
 -- Never shown publicly. The email is only used to answer the request.
 CREATE TABLE IF NOT EXISTS correction_requests (

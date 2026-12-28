@@ -93,6 +93,7 @@ class RunReport:
     listed_projects: int = 0
     supply_checked: int = 0
     supply_gaps: int = 0
+    supply_verified: int = 0
     findings: list = field(default_factory=list)
     items: int = 0
     candidates: int = 0
@@ -114,6 +115,7 @@ class RunReport:
             f"projects on the watchlist this run: {self.listed_projects}",
             f"supply figures compared with the token contract: {self.supply_checked}",
             f"supply gaps found: {self.supply_gaps}",
+            f"tokens on the verified-supply board: {self.supply_verified}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -176,7 +178,11 @@ def run(
     if platforms_url is None:
         platforms_url = next(iter(env_list("COIN_PLATFORMS_URL")), None)
     top_size = int(os.environ.get("AUTO_WATCHLIST_SIZE", "250") or 250)
-    top_rows, platforms, auto_failed = autolist.fetch_lists(top_coin_urls, platforms_url, readers.http)
+    supply_size = int(os.environ.get("SUPPLY_TOP_SIZE", "1000") or 1000)
+    pages = supply.expand_pages(top_coin_urls, max(top_size, supply_size))
+    top_rows, platforms, auto_failed = autolist.fetch_lists(
+        pages, platforms_url, readers.http, pause=float(os.environ.get("LIST_PAUSE_SECONDS", "3") or 0),
+    )
     auto_projects = (
         autolist.build_projects(autolist.parse_top(top_rows), platforms, top_size) if platforms is not None else []
     )
@@ -216,10 +222,16 @@ def run(
             second_rows = None
             report.lists_failed += 1
         if second_rows is not None:
+            supply_projects = autolist.build_projects(autolist.parse_top(top_rows), platforms or [], supply_size)
             payloads, findings, skipped = supply.check(
-                top_rows, second_rows, listed, settings, readers, today, top_coin_urls, supply_url, registry.verified,
+                top_rows[:supply_size], second_rows, supply_projects, settings, readers, today, top_coin_urls,
+                supply_url, registry.verified,
             )
             report.supply_checked = len(findings)
+            rows = supply.board_rows(findings, today)
+            report.supply_verified = len(rows)
+            if api is not None:
+                upload_board(api, rows, report)
             report.supply_gaps = len(payloads)
             report.findings = findings
             for reason, n in skipped.items():
@@ -293,3 +305,14 @@ def store(payload: dict[str, Any], api: AdminApi | None, known: set[str], report
         report.already_known += 1
     else:
         report.errors.append(f"saving a claim answered {status}")
+
+
+def upload_board(api: AdminApi, rows: list[dict[str, Any]], report: RunReport, chunk: int = 40) -> None:
+    """Replace the verified-supply board with today's rows, in small pieces to stay under the size limit."""
+    if not rows:
+        return
+    for i in range(0, len(rows), chunk):
+        status, _ = api.call("POST", "/api/admin/supply", {"replace": i == 0, "rows": rows[i:i + chunk]})
+        if status != 200:
+            report.errors.append(f"saving the supply board answered {status}")
+            return

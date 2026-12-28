@@ -30,7 +30,7 @@ from .db import Database
 from .measure import evm
 from .measure.dispatch import NotMeasurable, Readers, measure
 from .net import GetBytes, get_bytes
-from .models import ClaimCreate, ClaimUpdate, ContactRequest, CorrectionCreate, SecondReading
+from .models import ClaimCreate, ClaimUpdate, ContactRequest, CorrectionCreate, SecondReading, SupplyUpload
 from .repository import ClaimRepository, Conflict, NotFound, RuleError
 from .security import (
     API_SECURITY_HEADERS,
@@ -249,6 +249,10 @@ def create_app(
         except NotFound:
             return error(404, "claim not found")
 
+    async def supply_board(request: Request) -> Response:
+        rows = await run_in_threadpool(with_schema_retry, repo.list_supply)
+        return JSONResponse({"items": rows, "total": len(rows)}, headers={"Cache-Control": "public, max-age=300"})
+
     async def submit_correction(request: Request) -> Response:
         ip = client_ip(request, settings.trust_proxy)
         if not limiter.allow("correct:" + ip, settings.correction_rate_per_hour, 3600):
@@ -342,6 +346,13 @@ def create_app(
         return JSONResponse({"ok": True})
 
     @admin_route
+    async def admin_supply(request: Request) -> Response:
+        data = SupplyUpload.model_validate(await read_json(request))
+        rows = [r.model_dump() for r in data.rows]
+        saved = await run_in_threadpool(repo.save_supply, rows, data.replace)
+        return JSONResponse({"saved": saved})
+
+    @admin_route
     async def admin_second_reading(request: Request) -> Response:
         data = SecondReading.model_validate(await read_json(request))
         return JSONResponse(repo.record_second_reading(claim_id_of(request), data.measured_value))
@@ -389,6 +400,8 @@ def create_app(
         Route("/api/claims", list_claims, methods=["GET"]),
         Route("/api/claims/{slug}", get_claim, methods=["GET"]),
         Route("/api/corrections", submit_correction, methods=["POST"]),
+        Route("/api/supply", supply_board, methods=["GET"]),
+        Route("/api/admin/supply", admin_supply, methods=["POST"]),
         Route("/api/admin/claims", admin_list, methods=["GET"]),
         Route("/api/admin/claims", admin_create, methods=["POST"]),
         Route("/api/admin/claims/{claim_id:int}", admin_get, methods=["GET"]),

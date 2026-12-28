@@ -67,3 +67,6 @@ form.correction label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 
 form.correction input, form.correction select, form.correction textarea { width: 100%; max-width: 40rem; padding: 0.4rem; font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--border); }
 form.correction textarea { min-height: 8rem; }
 .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.table-wrap { overflow-x: auto; }
+table.supply { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+table.supply th, table.supply td { border-bottom: 1px solid var(--border); padding: 0.4rem 0.5rem; text-align: left; white-space: nowrap; }

@@ -56,6 +56,7 @@ test("routes", () => {
   assert.deepEqual(parseRoute("#/claim/%E0%A4%A"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/other"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/corrections"), { name: "corrections" });
+  assert.deepEqual(parseRoute("#/supply"), { name: "supply" });
   assert.deepEqual(parseRoute("#/correct/demo-alpha"), { name: "correct", slug: "demo-alpha" });
   assert.deepEqual(parseRoute("#/correct/%3Cx%3E"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/correct/%E0%A4%A"), { name: "not_found" });

@@ -65,6 +65,7 @@ class Finding:
     gap_pct: float | None
     verdict: str
     links: list[str] = field(default_factory=list)
+    token: str = ""
 
 
 def _num(value: Any) -> float | None:
@@ -104,6 +105,49 @@ def agree(a: float | None, b: float | None) -> float | None:
     if a is None or b is None:
         return None
     return a if abs(a - b) / max(a, b) * 100 <= AGREE_PCT else None
+
+
+def expand_pages(urls: list[str], size: int) -> list[str]:
+    """One ranked-list address with page=1 and per_page=N becomes enough pages to cover size coins."""
+    if len(urls) != 1:
+        return urls
+    url = urls[0]
+    per = re.search(r"[?&]per_page=(\d+)", url)
+    if not per or not re.search(r"[?&]page=1(?:&|$)", url) or int(per.group(1)) <= 0:
+        return urls
+    pages = max(1, min(8, math.ceil(size / int(per.group(1)))))
+    return [re.sub(r"([?&])page=1(?=&|$)", rf"\g<1>page={n}", url) for n in range(1, pages + 1)]
+
+
+def board_rows(findings: list[Finding], today: date) -> list[dict[str, Any]]:
+    """Rows for the public verified-supply board: tokens whose contract matches what both listings show.
+
+    A token is listed when its supply is within the listed maximum, or (with no maximum listed) within
+    the match limit of the listed total. Any gap keeps the token off the board.
+    """
+    by_token: dict[tuple[str, str], dict[str, Finding]] = {}
+    for f in findings:
+        by_token.setdefault((f.chain, f.token), {})[f.kind] = f
+    rows = []
+    for (chain, token), kinds in by_token.items():
+        if not token or any(f.verdict != MATCHES for f in kinds.values()):
+            continue
+        mx, tot = kinds.get("max_supply"), kinds.get("total_supply")
+        first = mx or tot
+        rows.append({
+            "symbol": first.symbol[:20],
+            "name": first.name[:120],
+            "chain": chain,
+            "token_address": token,
+            "listed_max": mx.listed if mx else None,
+            "listed_total": tot.listed if tot else None,
+            "contract_supply": mx.onchain if mx else tot.onchain,
+            "status": "within_max" if mx else "matches_total",
+            "links": first.links[:3],
+            "checked_on": today.isoformat(),
+        })
+    rows.sort(key=lambda r: (r["name"].lower(), r["chain"]))
+    return rows
 
 
 def coin_link(top_urls: list[str], coin_id: str) -> str | None:
@@ -206,7 +250,7 @@ def check(
             bound = "at_most" if kind == "max_supply" else "about"
             result = compute_verdict(listed, value, settings.match_max_pct, settings.partly_max_pct, False, bound)
             findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, value,
-                                    result.deviation_pct, result.verdict, links))
+                                    result.deviation_pct, result.verdict, links, project.token or ""))
             if result.verdict == MATCHES:
                 continue
             if kind == "total_supply":

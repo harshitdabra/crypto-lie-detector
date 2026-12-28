@@ -491,6 +491,33 @@ class ClaimRepository:
             self._log(conn, claim_id, "shown again", "correction requests closed")
         return self.get(claim_id)
 
+    # -- verified-supply board --------------------------------------------------
+    def save_supply(self, rows: list[dict[str, Any]], replace: bool) -> int:
+        with self.db.transaction() as conn:
+            if replace:
+                self.db.run(conn, "DELETE FROM supply_checks")
+            for r in rows:
+                self.db.run(
+                    conn,
+                    "INSERT INTO supply_checks (symbol, name, chain, token_address, listed_max, listed_total, "
+                    "contract_supply, status, links, checked_on) VALUES (:symbol, :name, :chain, :token_address, "
+                    ":listed_max, :listed_total, :contract_supply, :status, :links, :checked_on)",
+                    {**r, "links": json.dumps(r["links"])},
+                )
+        return len(rows)
+
+    def list_supply(self) -> list[dict[str, Any]]:
+        rows = self.db.fetch_all(
+            "SELECT symbol, name, chain, token_address, listed_max, listed_total, contract_supply, status, links, "
+            "checked_on FROM supply_checks ORDER BY name, chain LIMIT 2000"
+        )
+        for r in rows:
+            try:
+                r["links"] = json.loads(r["links"])
+            except (TypeError, json.JSONDecodeError):
+                r["links"] = []
+        return rows
+
     def delete_draft(self, claim_id: int) -> None:
         claim = self.get(claim_id)
         if claim["approved"]:

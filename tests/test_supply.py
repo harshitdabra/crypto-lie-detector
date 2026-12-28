@@ -207,3 +207,63 @@ def test_old_copy_of_a_token_is_skipped(env):
     payloads, findings, skipped = run_check(make_rpc({TOKEN: 400_000, OTHER: 501_000_000}))
     assert payloads == [] and not any(f.name == "Example Labs" for f in findings)
     assert skipped["contract supply far below the listing, likely another copy of the token"] == 1
+
+
+def test_expand_pages():
+    one = ["https://x.example/coins/markets?vs_currency=usd&per_page=250&page=1"]
+    pages = supply.expand_pages(one, 1000)
+    assert len(pages) == 4 and pages[3].endswith("per_page=250&page=4")
+    assert supply.expand_pages(one, 100) == one
+    assert supply.expand_pages(["https://x.example/a?page=10&per_page=250"], 1000) == ["https://x.example/a?page=10&per_page=250"]
+    two = ["https://x.example/a?page=1&per_page=250", "https://x.example/a?page=2&per_page=250"]
+    assert supply.expand_pages(two, 1000) == two
+
+
+def test_board_rows_only_list_matches(env):
+    _, findings, _ = run_check(make_rpc({TOKEN: 1_500_000_000, OTHER: 501_000_000}))
+    rows = supply.board_rows(findings, TODAY)
+    assert [r["symbol"] for r in rows] == ["STD"]  # Example Labs has a gap, so it stays off the board
+    row = rows[0]
+    assert row["status"] == "matches_total" and row["listed_max"] is None and row["contract_supply"] == 501_000_000
+    assert row["links"][0] == "https://lists.example/api/v3/coins/steady"
+
+
+def board_row(**kw):
+    row = {"symbol": "ONDO", "name": "Ondo", "chain": "ethereum", "token_address": TOKEN,
+           "listed_max": 10_000_000_000, "listed_total": 10_000_000_000, "contract_supply": 10_000_000_000,
+           "status": "within_max", "links": ["https://a.example/coins/ondo"], "checked_on": "2026-12-28"}
+    row.update(kw)
+    return row
+
+
+def test_board_api(client, auth):
+    assert client.get("/api/supply").json() == {"items": [], "total": 0}
+    assert client.post("/api/admin/supply", json={"replace": True, "rows": [board_row()]}).status_code == 401
+    r = client.post("/api/admin/supply", json={"replace": True, "rows": [board_row()]}, headers=auth)
+    assert r.status_code == 200 and r.json() == {"saved": 1}
+    client.post("/api/admin/supply", json={"rows": [board_row(symbol="JTO", name="Jito")]}, headers=auth)
+    assert [i["symbol"] for i in client.get("/api/supply").json()["items"]] == ["JTO", "ONDO"]
+    # replace starts over
+    client.post("/api/admin/supply", json={"replace": True, "rows": [board_row(name="Ondo Finance")]}, headers=auth)
+    items = client.get("/api/supply").json()["items"]
+    assert len(items) == 1 and items[0]["links"] == ["https://a.example/coins/ondo"]
+
+
+@pytest.mark.parametrize("change", [
+    {"links": ["http://a.example"]}, {"links": []}, {"token_address": "nope"}, {"status": "gap"},
+    {"contract_supply": -1}, {"name": "<b>x</b>"}, {"checked_on": "yesterday"}, {"extra": 1},
+])
+def test_board_rejects_bad_rows(client, auth, change):
+    resp = client.post("/api/admin/supply", json={"replace": True, "rows": [board_row(**change)]}, headers=auth)
+    assert resp.status_code == 422
+
+
+def test_board_upload_in_pieces(client, auth, env):
+    from backend.finder.runner import RunReport, upload_board
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    rows = [board_row(symbol=f"T{i}", name=f"Token {i:03d}") for i in range(95)]
+    report = RunReport()
+    upload_board(api, rows, report, chunk=40)
+    assert report.errors == [] and client.get("/api/supply").json()["total"] == 95
+    upload_board(api, rows[:3], report)
+    assert client.get("/api/supply").json()["total"] == 3
