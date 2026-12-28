@@ -3,11 +3,10 @@
 For every top coin that lives on one chain, two public market-data listings
 give a maximum supply and a total supply. When both listings agree with each
 other (within 1%), that figure is compared with the total supply read straight
-from the token contract. Only gaps are saved:
-
-- the contract's total supply is above the listed maximum supply, or
-- the contract's total supply is more than the match limit away from the
-  listed total supply.
+from the token contract. Only one kind of gap is saved: the contract's total supply is above the
+maximum supply both listings show. A gap against the listed total supply is
+counted but never saved, because listings count burned, locked and unissued
+tokens in different ways.
 
 Each number is checked against a second source before anything is saved: the
 listed figure against a second listing, and the contract (its symbol) on-chain.
@@ -41,7 +40,6 @@ from .registry import Project
 AGREE_PCT = 1.0
 # Standard burn addresses. Listings usually leave out tokens sent there; a contract's total supply counts them.
 BURN_ADDRESSES = ("0x000000000000000000000000000000000000dead", "0x0000000000000000000000000000000000000000")
-BURN_SHARE_LIMIT = 0.005  # with more than 0.5% at burn addresses, a gap is not saved: the sources count differently
 FAR_BELOW = 0.5  # contract supply under half the listing: most likely an old or bridged copy of the token
 MARKETS_PATH = re.compile(r"^(https://[^?#]+?)/coins/markets(?:[?#].*)?$")
 
@@ -189,7 +187,6 @@ def check(
         if effective < reference * FAR_BELOW:
             skip("contract supply far below the listing, likely another copy of the token")
             continue
-        burn_heavy = onchain > 0 and burned / onchain > BURN_SHARE_LIMIT
 
         first_link = coin_link(top_urls, listing.id)
         if first_link is None:
@@ -203,14 +200,19 @@ def check(
         for kind, listed in figures.items():
             if listed is None:
                 continue
+            # A maximum is compared with every token the contract counts (burns never raise it).
+            # A listed total is compared with the supply outside the burn addresses, as listings count it.
+            value = onchain if kind == "max_supply" else effective
             bound = "at_most" if kind == "max_supply" else "about"
-            result = compute_verdict(listed, effective, settings.match_max_pct, settings.partly_max_pct, False, bound)
-            findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, effective,
+            result = compute_verdict(listed, value, settings.match_max_pct, settings.partly_max_pct, False, bound)
+            findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, value,
                                     result.deviation_pct, result.verdict, links))
             if result.verdict == MATCHES:
                 continue
-            if burn_heavy:
-                skip("tokens at burn addresses, counted differently by the sources")
+            if kind == "total_supply":
+                # Listings count burned, locked and unissued tokens in different ways, so a gap here is
+                # often about method, not about the token. It is counted, never saved.
+                skip("total supply differs from the listing (not saved)")
                 continue
             payloads.append(_payload(kind, listed, onchain, bound, project, listing, links, today))
     return payloads, findings, skipped

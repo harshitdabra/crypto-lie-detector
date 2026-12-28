@@ -80,7 +80,7 @@ def test_supply_above_listed_maximum_is_a_gap(env):
     # contract holds 1.5B, both listings say the maximum is 1B and the total is 1.2B
     payloads, findings, skipped = run_check(make_rpc({TOKEN: 1_500_000_000, OTHER: 501_000_000}))
     kinds = {(p["project_name"], p["metric_label"]): p for p in payloads}
-    assert set(kinds) == {("Example Labs", "Maximum supply as listed"), ("Example Labs", "Total supply as listed")}
+    assert set(kinds) == {("Example Labs", "Maximum supply as listed")}  # total gaps are counted, not saved
     p = kinds[("Example Labs", "Maximum supply as listed")]
     assert p["claimed_value"] == 1_000_000_000 and p["measured_value"] == 1_500_000_000 and p["claim_bound"] == "at_most"
     assert p["source_url"] == "https://lists.example/api/v3/coins/example-labs"
@@ -96,13 +96,13 @@ def test_supply_above_listed_maximum_is_a_gap(env):
             assert find_blocked_words(payload[field]) == []
     # Steady matched (501M vs 500M/502M), so it is compared but not saved
     assert any(f.name == "Steady" and f.verdict == "matches" for f in findings)
-    assert skipped == {"not a single-chain token": 1}
+    assert skipped == {"not a single-chain token": 1, "total supply differs from the listing (not saved)": 1}
 
 
 def test_supply_at_or_under_maximum_is_not_saved(env):
     # 990M is under the maximum, but 17.5% under the listed total
     payloads, findings, _ = run_check(make_rpc({TOKEN: 990_000_000, OTHER: 501_000_000}))
-    assert [p["metric_label"] for p in payloads] == ["Total supply as listed"]
+    assert payloads == []
     assert any(f.kind == "max_supply" and f.verdict == "matches" for f in findings)
     payloads, findings, _ = run_check(make_rpc({TOKEN: 1_190_000_000, OTHER: 501_000_000}))
     assert [p["metric_label"] for p in payloads] == ["Maximum supply as listed"]  # total within 10% matches
@@ -165,16 +165,16 @@ def test_daily_run_finds_gap_and_publishes_after_second_reading(client, auth, tm
 
     monkeypatch.setattr(repo_module, "now_iso", lambda: "2026-12-28T06:00:00+00:00")
     first = run(now=now, **common)
-    assert first.errors == [] and first.supply_checked == 3 and first.supply_gaps == 2
-    assert first.held == 2 and first.auto_published == 0  # gaps wait for a second reading
+    assert first.errors == [] and first.supply_checked == 3 and first.supply_gaps == 1
+    assert first.held == 1 and first.auto_published == 0  # gaps wait for a second reading
     assert client.get("/api/claims").json()["items"] == []
 
     monkeypatch.setattr(repo_module, "now_iso", lambda: "2026-12-29T06:00:00+00:00")
     second = run(now=now + timedelta(days=1), **common)
-    assert second.errors == [] and second.second_readings == 2 and second.confirmed == 2
-    assert second.already_known == 2  # the same gaps are not filed twice
+    assert second.errors == [] and second.second_readings == 1 and second.confirmed == 1
+    assert second.already_known == 1  # the same gap is not filed twice
     items = client.get("/api/claims").json()["items"]
-    assert {i["metric_label"] for i in items} == {"Maximum supply as listed", "Total supply as listed"}
+    assert {i["metric_label"] for i in items} == {"Maximum supply as listed"}
     text = "\n".join(second.lines())
     for secret in ("Example", "EXM", "lists.example", "1,500"):
         assert secret not in text
@@ -192,14 +192,14 @@ def burn_rpc(total, burned):
     return rpc
 
 
-def test_burned_tokens_are_left_out_and_never_saved_as_a_gap(env):
+def test_burned_tokens_are_left_out_of_the_total_but_not_the_maximum(env):
     # contract counts 1.5B, of which 300M sit at the burn address: 1.2B matches the listed total
     payloads, findings, skipped = run_check(burn_rpc(1_500_000_000, 300_000_000))
     total = next(f for f in findings if f.name == "Example Labs" and f.kind == "total_supply")
     assert total.onchain == 1_200_000_000 and total.verdict == "matches"
-    # the maximum is still exceeded, but with that much at a burn address the sources count differently
-    assert payloads == []
-    assert skipped["tokens at burn addresses, counted differently by the sources"] == 1
+    # burns never raise a total supply, so 1.5B created against a 1B maximum is still a gap
+    assert [p["metric_label"] for p in payloads] == ["Maximum supply as listed"]
+    assert payloads[0]["measured_value"] == 1_500_000_000
 
 
 def test_old_copy_of_a_token_is_skipped(env):
