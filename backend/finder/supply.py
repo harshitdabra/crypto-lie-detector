@@ -39,6 +39,10 @@ from .pipeline import CHAIN_NAMES, claim_slug, fmt, summary_text
 from .registry import Project
 
 AGREE_PCT = 1.0
+# Standard burn addresses. Listings usually leave out tokens sent there; a contract's total supply counts them.
+BURN_ADDRESSES = ("0x000000000000000000000000000000000000dead", "0x0000000000000000000000000000000000000000")
+BURN_SHARE_LIMIT = 0.005  # with more than 0.5% at burn addresses, a gap is not saved: the sources count differently
+FAR_BELOW = 0.5  # contract supply under half the listing: most likely an old or bridged copy of the token
 MARKETS_PATH = re.compile(r"^(https://[^?#]+?)/coins/markets(?:[?#].*)?$")
 
 
@@ -173,6 +177,19 @@ def check(
         except (NotMeasurable, MeasureError):
             skip("could not read the contract")
             continue
+        burned = 0.0
+        if project.chain not in ("solana", "tron"):  # on Solana a burn lowers the supply itself
+            for addr in BURN_ADDRESSES:
+                try:
+                    burned += measure({**base, "metric": "erc20_balance", "holder_address": addr}, settings, readers)
+                except (NotMeasurable, MeasureError):
+                    pass
+        effective = max(onchain - burned, 0.0)
+        reference = figures["total_supply"] or figures["max_supply"]
+        if effective < reference * FAR_BELOW:
+            skip("contract supply far below the listing, likely another copy of the token")
+            continue
+        burn_heavy = onchain > 0 and burned / onchain > BURN_SHARE_LIMIT
 
         first_link = coin_link(top_urls, listing.id)
         if first_link is None:
@@ -187,10 +204,13 @@ def check(
             if listed is None:
                 continue
             bound = "at_most" if kind == "max_supply" else "about"
-            result = compute_verdict(listed, onchain, settings.match_max_pct, settings.partly_max_pct, False, bound)
-            findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, onchain,
+            result = compute_verdict(listed, effective, settings.match_max_pct, settings.partly_max_pct, False, bound)
+            findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, effective,
                                     result.deviation_pct, result.verdict, links))
             if result.verdict == MATCHES:
+                continue
+            if burn_heavy:
+                skip("tokens at burn addresses, counted differently by the sources")
                 continue
             payloads.append(_payload(kind, listed, onchain, bound, project, listing, links, today))
     return payloads, findings, skipped

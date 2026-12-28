@@ -178,3 +178,32 @@ def test_daily_run_finds_gap_and_publishes_after_second_reading(client, auth, tm
     text = "\n".join(second.lines())
     for secret in ("Example", "EXM", "lists.example", "1,500"):
         assert secret not in text
+
+
+def burn_rpc(total, burned):
+    base = make_rpc({TOKEN: total, OTHER: 501_000_000})
+
+    def rpc(url, payload, timeout):
+        data = payload["params"][0]["data"]
+        if data.startswith(evm.SEL_BALANCE_OF):
+            holder = "0x" + data[-40:]
+            return {"result": hex(int(burned * 10**18))} if holder.endswith("dead") else {"result": hex(0)}
+        return base(url, payload, timeout)
+    return rpc
+
+
+def test_burned_tokens_are_left_out_and_never_saved_as_a_gap(env):
+    # contract counts 1.5B, of which 300M sit at the burn address: 1.2B matches the listed total
+    payloads, findings, skipped = run_check(burn_rpc(1_500_000_000, 300_000_000))
+    total = next(f for f in findings if f.name == "Example Labs" and f.kind == "total_supply")
+    assert total.onchain == 1_200_000_000 and total.verdict == "matches"
+    # the maximum is still exceeded, but with that much at a burn address the sources count differently
+    assert payloads == []
+    assert skipped["tokens at burn addresses, counted differently by the sources"] == 1
+
+
+def test_old_copy_of_a_token_is_skipped(env):
+    # a contract holding a tiny share of the listed supply is an old or bridged copy, not the token
+    payloads, findings, skipped = run_check(make_rpc({TOKEN: 400_000, OTHER: 501_000_000}))
+    assert payloads == [] and not any(f.name == "Example Labs" for f in findings)
+    assert skipped["contract supply far below the listing, likely another copy of the token"] == 1
