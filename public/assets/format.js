@@ -98,3 +98,44 @@ export function parseRoute(hash) {
   }
   return { name: "not_found" };
 }
+
+// Short numbers for headlines: 10,000,000,000 -> "10B".
+export function formatCompact(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "None";
+  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
+}
+
+export const SUPPLY_STATUS = Object.freeze({
+  within_max: "Within listed maximum",
+  matches_total: "Matches listed total",
+});
+
+export function filterSupply(items, query) {
+  const list = Array.isArray(items) ? items : [];
+  const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (!q) return list;
+  return list.filter((r) => [r?.name, r?.symbol, r?.chain].some((v) => typeof v === "string" && v.toLowerCase().includes(q)));
+}
+
+const byName = (a, b) => String(a?.name ?? "").localeCompare(String(b?.name ?? ""), "en", { sensitivity: "base" });
+const supplyOf = (r) => (typeof r?.contract_supply === "number" ? r.contract_supply : 0);
+
+export const SUPPLY_SORTS = Object.freeze({
+  name: { label: "Name, A to Z", compare: byName },
+  supply_desc: { label: "Supply, largest first", compare: (a, b) => supplyOf(b) - supplyOf(a) || byName(a, b) },
+  supply_asc: { label: "Supply, smallest first", compare: (a, b) => supplyOf(a) - supplyOf(b) || byName(a, b) },
+  chain: { label: "Chain", compare: (a, b) => String(a?.chain).localeCompare(String(b?.chain)) || byName(a, b) },
+});
+
+export function sortSupply(items, key) {
+  const sort = Object.hasOwn(SUPPLY_SORTS, key) ? SUPPLY_SORTS[key] : SUPPLY_SORTS.name;
+  return [...(Array.isArray(items) ? items : [])].sort(sort.compare);
+}
+
+export function paginate(items, page, perPage) {
+  const list = Array.isArray(items) ? items : [];
+  const per = Math.max(1, Math.floor(perPage) || 20);
+  const pages = Math.max(1, Math.ceil(list.length / per));
+  const current = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  return { items: list.slice((current - 1) * per, current * per), page: current, pages, total: list.length };
+}

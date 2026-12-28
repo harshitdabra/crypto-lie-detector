@@ -201,24 +201,69 @@ test("corrections page and bad correction links", async () => {
   assert.match(appRoot.textContent, /Page not found/);
 });
 
-test("supply board lists matched tokens with their sources", async () => {
-  responses = {
-    "/api/supply": [200, { total: 1, items: [{
-      symbol: "ONDO", name: "Ondo", chain: "ethereum", token_address: "0x" + "1".repeat(40),
-      listed_max: 10000000000, listed_total: 10000000000, contract_supply: 10000000000, status: "within_max",
-      links: ["https://a.example/coins/ondo", "https://b.example/ondo", "javascript:alert(1)"], checked_on: "2026-12-28",
-    }] }],
+function supplyItem(i, extra = {}) {
+  return {
+    symbol: `T${i}`, name: `Token ${String(i).padStart(3, "0")}`, chain: i % 2 ? "solana" : "ethereum",
+    token_address: "0x" + "1".repeat(40), listed_max: 10000000000, listed_total: 9876543210,
+    contract_supply: 1000000 * (i + 1), status: "within_max", checked_on: "2026-12-28",
+    links: ["https://a.example/api/coins/x", "https://b.example/v1/tickers/x", "https://chain.example/address/x"],
+    ...extra,
   };
+}
+
+test("supply board: cards, readable numbers, only the contract link, no raw listing links", async () => {
+  responses = { "/api/supply": [200, { total: 1, items: [supplyItem(1, {
+    name: "Ondo", symbol: "ONDO", contract_supply: 10000000000,
+    links: ["https://a.example/api/coins/ondo", "https://b.example/v1/tickers/ondo", "javascript:alert(1)"] })] }] };
   window.location.hash = "#/supply";
   await listeners.hashchange();
   await settle();
   const text = appRoot.textContent;
-  assert.match(text, /Ondo \(ONDO\)/);
-  assert.match(text, /10,000,000,000/);
-  assert.match(text, /1 tokens matched/);
+  assert.match(text, /Ondo ONDO/);
+  assert.match(text, /On-chain supply 10B/);
+  assert.match(text, /Max supply10B/);
+  assert.match(text, /Total supply9\.88B/);
+  assert.doesNotMatch(text, /Listing 1|Listing 2/);
+  assert.equal(appRoot.findAll((n) => n.tagName === "table").length, 0); // no wide table
   const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
-  assert.ok(links.includes("https://a.example/coins/ondo"));
-  assert.ok(!links.some((h) => h && h.startsWith("javascript:")));
+  assert.ok(!links.some((h) => h && (h.includes("a.example") || h.includes("b.example") || h.startsWith("javascript:"))));
+  const exact = appRoot.findAll((n) => n.attrs.title === "10,000,000,000 ONDO");
+  assert.ok(exact.length >= 1); // full figure on hover
+});
+
+test("supply board: contract link, search, sort and pages", async () => {
+  responses = { "/api/supply": [200, { total: 45, items: Array.from({ length: 45 }, (_, i) => supplyItem(i)) }] };
+  window.location.hash = "#/supply";
+  await listeners.hashchange();
+  await settle();
+  const cards = () => appRoot.findAll((n) => n.className === "supply-card");
+  assert.equal(cards().length, 20);
+  assert.match(appRoot.textContent, /Page 1 of 3/);
+  assert.match(appRoot.textContent, /Showing 1 to 20 of 45 tokens/);
+  const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
+  assert.ok(links.includes("https://chain.example/address/x"));
+  assert.match(appRoot.textContent, /View contract/);
+
+  const next = appRoot.findAll((n) => n.tagName === "button" && n.textContent === "Next")[0];
+  next.listeners.click();
+  assert.match(appRoot.textContent, /Page 2 of 3/);
+
+  const search = appRoot.findAll((n) => n.tagName === "input")[0];
+  search.value = "token 007";
+  search.listeners.input();
+  assert.equal(cards().length, 1);
+  assert.match(appRoot.textContent, /Page 1 of 1/);
+  search.value = "zzz";
+  search.listeners.input();
+  assert.match(appRoot.textContent, /No token matches/);
+
+  search.value = "";
+  search.listeners.input();
+  const select = appRoot.findAll((n) => n.tagName === "select")[0];
+  select.value = "supply_desc";
+  select.listeners.change();
+  const first = cards()[0];
+  assert.match(first.textContent, /Token 044/);
 });
 
 test("empty supply board", async () => {

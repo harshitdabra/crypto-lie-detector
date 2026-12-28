@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   VERDICT_LABELS,
+  filterSupply,
+  formatCompact,
+  paginate,
+  sortSupply,
   formatDate,
   formatNumber,
   formatPct,
@@ -75,4 +79,28 @@ test("formatClaimed shows floors and ceilings", async () => {
   assert.equal(formatClaimed(1000, "at_most"), "At most 1,000");
   assert.equal(formatClaimed(1000, "about"), "1,000");
   assert.equal(formatClaimed(null, "about"), "Not given");
+});
+
+
+test("supply helpers", () => {
+  assert.equal(formatCompact(10000000000), "10B");
+  assert.equal(formatCompact(9876543210), "9.88B");
+  assert.equal(formatCompact(999982323572764.8), "999.98T");
+  assert.equal(formatCompact(1500), "1.5K");
+  assert.equal(formatCompact(null), "None");
+  const items = [
+    { name: "Beta", symbol: "B", chain: "solana", contract_supply: 5 },
+    { name: "alpha", symbol: "A", chain: "ethereum", contract_supply: 9 },
+    { name: "Gamma", symbol: "GMA", chain: "ethereum", contract_supply: 1 },
+  ];
+  assert.deepEqual(filterSupply(items, " gma ").map((r) => r.name), ["Gamma"]);
+  assert.deepEqual(filterSupply(items, "SOLANA").map((r) => r.name), ["Beta"]);
+  assert.equal(filterSupply(items, "").length, 3);
+  assert.deepEqual(sortSupply(items, "name").map((r) => r.name), ["alpha", "Beta", "Gamma"]);
+  assert.deepEqual(sortSupply(items, "supply_desc").map((r) => r.name), ["alpha", "Beta", "Gamma"]);
+  assert.deepEqual(sortSupply(items, "supply_asc").map((r) => r.name), ["Gamma", "Beta", "alpha"]);
+  assert.deepEqual(sortSupply(items, "bogus").map((r) => r.name), ["alpha", "Beta", "Gamma"]);
+  const p = paginate(Array.from({ length: 45 }, (_, i) => i), 9, 20);
+  assert.deepEqual([p.page, p.pages, p.items.length, p.total], [3, 3, 5, 45]);
+  assert.deepEqual(paginate([], 1, 20), { items: [], page: 1, pages: 1, total: 0 });
 });

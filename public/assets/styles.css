@@ -67,6 +67,27 @@ form.correction label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 
 form.correction input, form.correction select, form.correction textarea { width: 100%; max-width: 40rem; padding: 0.4rem; font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--border); }
 form.correction textarea { min-height: 8rem; }
 .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
-.table-wrap { overflow-x: auto; }
-table.supply { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-table.supply th, table.supply td { border-bottom: 1px solid var(--border); padding: 0.4rem 0.5rem; text-align: left; white-space: nowrap; }
+/* Supply check */
+.stats { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
+.stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: .6rem 1rem; display: flex; flex-direction: column; min-width: 8rem; }
+.stat strong { font-size: 1.25rem; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .5rem; }
+.toolbar .search { flex: 1 1 14rem; min-width: 0; }
+.toolbar input, .toolbar select { font: inherit; padding: .45rem .7rem; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.supply-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
+.supply-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.supply-card summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; padding: .7rem 1rem; }
+.supply-card summary::-webkit-details-marker { display: none; }
+.supply-card summary:hover, .supply-card summary:focus-visible { outline: 1px solid var(--link); border-radius: 10px; }
+.supply-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.supply-figure { white-space: nowrap; }
+.chip { display: inline-block; margin-left: .5rem; font-size: .75rem; padding: .05rem .45rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+.supply-facts { margin: 0 1rem 1rem; }
+.supply-facts code { overflow-wrap: anywhere; word-break: break-all; }
+.pager { display: flex; align-items: center; justify-content: center; gap: .75rem; margin: 1rem 0; }
+.pager button[disabled] { opacity: .4; cursor: default; }
+@media (max-width: 560px) {
+  .supply-card summary { padding: .6rem .75rem; }
+  .supply-facts { margin: 0 .75rem .75rem; }
+  .badge { font-size: .75rem; }
+}

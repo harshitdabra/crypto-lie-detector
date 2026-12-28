@@ -2,6 +2,12 @@
 // from the database cannot run as code in the page.
 import {
   CONFIDENCE_LABELS,
+  SUPPLY_SORTS,
+  SUPPLY_STATUS,
+  filterSupply,
+  formatCompact,
+  paginate,
+  sortSupply,
   REPLY_LABELS,
   formatClaimed,
   formatDate,
@@ -196,33 +202,93 @@ async function renderMethod() {
   );
 }
 
+const SUPPLY_PER_PAGE = 20;
+
+// Short number with the exact figure on hover: "10B" with "10,000,000,000 ONDO" as its title.
+function amount(value, unit) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return el("span", { class: "muted" }, "None listed");
+  return el("span", { title: `${formatNumber(value)}${unit}` }, formatCompact(value));
+}
+
+function supplyCard(r) {
+  const links = Array.isArray(r.links) ? r.links : [];
+  const contractLink = links.length >= 3 ? links[2] : null; // the on-chain record; listing links stay off the page
+  const unit = r.symbol ? ` ${r.symbol}` : "";
+  return el("li", { class: "supply-card" },
+    el("details", {},
+      el("summary", {},
+        el("span", { class: "supply-name" },
+          el("strong", {}, r.name),
+          el("span", { class: "muted" }, ` ${r.symbol}`),
+          el("span", { class: "chip" }, r.chain)),
+        el("span", { class: "supply-figure" },
+          el("span", { class: "muted small" }, "On-chain supply "),
+          el("strong", {}, amount(r.contract_supply, unit))),
+        el("span", { class: "badge verdict-matches" }, SUPPLY_STATUS[r.status] ?? "Matched")),
+      el("dl", { class: "facts supply-facts" },
+        row("Max supply", amount(r.listed_max, unit)),
+        row("Total supply", amount(r.listed_total, unit)),
+        row("On-chain supply", amount(r.contract_supply, unit)),
+        row("Status", SUPPLY_STATUS[r.status] ?? "Matched"),
+        row("Checked on", formatDate(r.checked_on)),
+        row("Contract", el("code", {}, r.token_address)),
+        contractLink ? row("Proof", externalLink(contractLink, "View contract")) : null,
+      ),
+    ),
+  );
+}
+
 async function renderSupply() {
   const data = await getJson("/api/supply");
-  const items = Array.isArray(data?.items) ? data.items : [];
-  const checked = items.length ? formatDate(items[0].checked_on) : "";
+  const all = Array.isArray(data?.items) ? data.items : [];
+  const state = { q: "", sort: "name", page: 1 };
+  const list = el("ul", { class: "supply-list" });
+  const pager = el("nav", { class: "pager", "aria-label": "Pages" });
+  const count = el("p", { class: "muted small", "aria-live": "polite" });
+
+  const search = el("input", { type: "search", class: "search", placeholder: "Search name, symbol or chain", "aria-label": "Search tokens" });
+  const sort = el("select", { "aria-label": "Sort by" },
+    Object.entries(SUPPLY_SORTS).map(([key, s]) => el("option", { value: key }, s.label)));
+
+  function update() {
+    const shown = sortSupply(filterSupply(all, state.q), state.sort);
+    const p = paginate(shown, state.page, SUPPLY_PER_PAGE);
+    state.page = p.page;
+    list.replaceChildren(...(p.items.length
+      ? p.items.map(supplyCard)
+      : [el("li", { class: "muted" }, state.q ? "No token matches that search." : "Nothing to show yet.")]));
+    const from = p.total ? (p.page - 1) * SUPPLY_PER_PAGE + 1 : 0;
+    const to = Math.min(p.page * SUPPLY_PER_PAGE, p.total);
+    count.replaceChildren(document.createTextNode(`Showing ${from} to ${to} of ${p.total} tokens`));
+    const go = (n) => { state.page = n; update(); };
+    const prev = el("button", { type: "button", onclick: () => go(p.page - 1) }, "Previous");
+    const next = el("button", { type: "button", onclick: () => go(p.page + 1) }, "Next");
+    if (p.page <= 1) prev.setAttribute("disabled", "disabled");
+    if (p.page >= p.pages) next.setAttribute("disabled", "disabled");
+    pager.replaceChildren(prev, el("span", { class: "muted small" }, `Page ${p.page} of ${p.pages}`), next);
+  }
+  search.addEventListener("input", () => { state.q = search.value; state.page = 1; update(); });
+  sort.addEventListener("change", () => { state.sort = sort.value; state.page = 1; update(); });
+
+  const checked = all.length ? formatDate(all[0].checked_on) : "";
   show(
     el("section", {},
       el("h1", {}, "Supply check"),
-      el("p", {}, "Each day the supply that two public market-data listings show for the top coins is compared with the supply in the token contract itself. These tokens matched: the contract holds no more than the listed maximum, or, where no maximum is listed, is within 10% of the listed total."),
-      items.length
-        ? el("p", { class: "muted" }, `${items.length} tokens matched on ${checked}. Tokens that live on several chains, or that the two listings disagree on, are left out.`)
+      el("p", {}, "Every day, the max and total supply listed for the top 1000 coins is compared with the supply in each token's own contract. The tokens below matched."),
+      all.length
+        ? el("div", { class: "stats" },
+            el("div", { class: "stat" }, el("strong", {}, String(all.length)), el("span", { class: "muted small" }, "tokens matched")),
+            el("div", { class: "stat" }, el("strong", {}, checked), el("span", { class: "muted small" }, "last checked")))
         : el("p", { class: "muted" }, "The first daily check hasn't finished yet."),
-      items.length ? el("div", { class: "table-wrap" }, el("table", { class: "supply" },
-        el("thead", {}, el("tr", {}, ["Token", "Chain", "Listed maximum", "Listed total", "In the contract", "Sources"].map((h) => el("th", {}, h)))),
-        el("tbody", {}, items.map((r) => el("tr", {},
-          el("td", {}, `${r.name} (${r.symbol})`),
-          el("td", {}, r.chain),
-          el("td", {}, typeof r.listed_max === "number" ? formatNumber(r.listed_max) : "None listed"),
-          el("td", {}, typeof r.listed_total === "number" ? formatNumber(r.listed_total) : "None listed"),
-          el("td", {}, formatNumber(r.contract_supply)),
-          el("td", {}, (Array.isArray(r.links) ? r.links : []).flatMap((link, i) =>
-            [i ? " · " : "", externalLink(link, ["Listing 1", "Listing 2", "Contract"][i] ?? `Source ${i + 1}`)])),
-        ))),
-      )) : null,
-      el("p", { class: "muted small" }, "Contract supply leaves out tokens held at the standard burn addresses when compared with a listed total, the way listings count them."),
+      all.length ? el("div", { class: "toolbar" }, search, sort) : null,
+      all.length ? count : null,
+      all.length ? list : null,
+      all.length ? pager : null,
+      el("p", { class: "muted small" }, "Tap a token for the full figures and a link to its contract. Hover a number to see it in full. Tokens that live on several chains, or whose listed figures don't agree with each other, are left out. Tokens held at the standard burn addresses don't count toward a listed total."),
       disclaimer(),
     ),
   );
+  if (all.length) update();
 }
 
 function renderCorrections() {
