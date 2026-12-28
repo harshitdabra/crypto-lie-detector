@@ -13,6 +13,14 @@ on:
         description: "Dry run (measure but don't save or publish anything)"
         type: boolean
         default: false
+      supply_url:
+        description: "Second supply listing address, if the SUPPLY_CHECK_URL secret isn't set"
+        type: string
+        default: ""
+      survey:
+        description: "Survey only: compare every listed supply with its contract, save nothing, keep the results as a private file for 1 day"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +53,7 @@ jobs:
           TOKEN_LIST_URLS: ${{ secrets.TOKEN_LIST_URLS }}
           TOP_COINS_URLS: ${{ secrets.TOP_COINS_URLS }}
           COIN_PLATFORMS_URL: ${{ secrets.COIN_PLATFORMS_URL }}
+          SUPPLY_CHECK_URL: ${{ secrets.SUPPLY_CHECK_URL || inputs.supply_url }}
           TVL_API_URL: ${{ secrets.TVL_API_URL }}
           RPC_URL_ETHEREUM: ${{ secrets.RPC_URL_ETHEREUM }}
           RPC_URL_BSC: ${{ secrets.RPC_URL_BSC }}
@@ -57,9 +66,20 @@ jobs:
           EXPLORER_URL_SOLANA: ${{ secrets.EXPLORER_URL_SOLANA }}
           EXPLORER_URL_TRON: ${{ secrets.EXPLORER_URL_TRON }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          SURVEY: ${{ inputs.survey && '1' || '0' }}
         run: |
-          if [ "$DRY_RUN" = "1" ]; then
+          if [ "$SURVEY" = "1" ]; then
+            python scripts/auto_run.py --dry-run --survey "$RUNNER_TEMP/survey.json"
+          elif [ "$DRY_RUN" = "1" ]; then
             python scripts/auto_run.py --dry-run
           else
             python scripts/auto_run.py
           fi
+      - name: Keep survey results
+        if: ${{ inputs.survey }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: supply-survey
+          path: ${{ runner.temp }}/survey.json
+          retention-days: 1
+          if-no-files-found: ignore

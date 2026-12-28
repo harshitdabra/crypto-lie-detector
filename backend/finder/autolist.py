@@ -109,23 +109,35 @@ def merge(hand: list[Project], auto: list[Project]) -> tuple[list[Project], list
     return listed, extra
 
 
+def fetch_lists(top_urls: list[str], platforms_url: str | None,
+                getter: GetBytes = get_bytes) -> tuple[list[dict], Any, int]:
+    """(ranked rows, platforms list or None, how many lists failed to load)."""
+    failed = 0
+    rows: list[dict] = []
+    for url in top_urls:
+        try:
+            data = get_json(url, 30.0, MAX_TOP_BYTES, getter)
+        except FetchError:
+            failed += 1
+            continue
+        if isinstance(data, list):
+            rows += [r for r in data[:1000] if isinstance(r, dict)]
+    platforms = None
+    if platforms_url:
+        try:
+            platforms = get_json(platforms_url, 60.0, MAX_PLATFORMS_BYTES, getter)
+        except FetchError:
+            failed += 1
+    return rows, platforms, failed
+
+
 def load(top_urls: list[str], platforms_url: str | None, top_size: int,
          getter: GetBytes = get_bytes) -> tuple[list[Project], int]:
     """Automatic projects and how many of the lists failed to load."""
-    failed = 0
-    top_ids: list[str] = []
-    for url in top_urls:
-        try:
-            top_ids += parse_top(get_json(url, 30.0, MAX_TOP_BYTES, getter))
-        except FetchError:
-            failed += 1
-    if not platforms_url:
+    rows, platforms, failed = fetch_lists(top_urls, platforms_url, getter)
+    if platforms is None:
         return [], failed
-    try:
-        platforms = get_json(platforms_url, 60.0, MAX_PLATFORMS_BYTES, getter)
-    except FetchError:
-        return [], failed + 1
-    return build_projects(top_ids, platforms, top_size), failed
+    return build_projects(parse_top(rows), platforms, top_size), failed
 
 
 def verify_contract(project: Project, settings: Settings, readers: Readers, cache: dict | None = None) -> bool:

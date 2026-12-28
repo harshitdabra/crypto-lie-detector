@@ -28,7 +28,8 @@ from ..autopublish import needs_second_reading
 from ..measure.dispatch import NotMeasurable, Readers, measure
 from ..measure.evm import MeasureError
 from ..models import ClaimCreate
-from . import autolist
+from ..net import FetchError, get_json
+from . import autolist, supply
 from .extract import extract
 from .feeds import fetch_recent
 from .pipeline import build
@@ -90,6 +91,9 @@ class RunReport:
     feeds_failed: int = 0
     lists_failed: int = 0
     listed_projects: int = 0
+    supply_checked: int = 0
+    supply_gaps: int = 0
+    findings: list = field(default_factory=list)
     items: int = 0
     candidates: int = 0
     stored: int = 0
@@ -108,6 +112,8 @@ class RunReport:
         out = [
             f"feeds read: {self.feeds - self.feeds_failed} of {self.feeds}",
             f"projects on the watchlist this run: {self.listed_projects}",
+            f"supply figures compared with the token contract: {self.supply_checked}",
+            f"supply gaps found: {self.supply_gaps}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -136,6 +142,7 @@ def run(
     watchlist_path: Path | None = None,
     top_coin_urls: list[str] | None = None,
     platforms_url: str | None = None,
+    supply_url: str | None = None,
     max_age_days: int | None = None,
     max_claims: int | None = None,
     now: datetime | None = None,
@@ -169,7 +176,10 @@ def run(
     if platforms_url is None:
         platforms_url = next(iter(env_list("COIN_PLATFORMS_URL")), None)
     top_size = int(os.environ.get("AUTO_WATCHLIST_SIZE", "250") or 250)
-    auto_projects, auto_failed = autolist.load(top_coin_urls, platforms_url, top_size, readers.http)
+    top_rows, platforms, auto_failed = autolist.fetch_lists(top_coin_urls, platforms_url, readers.http)
+    auto_projects = (
+        autolist.build_projects(autolist.parse_top(top_rows), platforms, top_size) if platforms is not None else []
+    )
     listed, extra = autolist.merge(load_watchlist(watchlist_path), auto_projects)
     registry = Registry(watchlist=listed)
     registry.tokens, report.lists_failed = load_token_lists(token_lists, readers.http)
@@ -195,31 +205,30 @@ def run(
             if outcome.payload is None:
                 report.skipped[outcome.reason] += 1
                 continue
-            payload = outcome.payload
-            if payload["slug"] in known:
-                report.already_known += 1
-                continue
-            try:
-                ClaimCreate.model_validate(payload)  # same checks the server runs, including wording
-            except ValueError:
-                report.skipped["failed checks"] += 1
-                continue
-            known.add(payload["slug"])
-            if api is None:
-                report.drafts.append(payload)
-                report.stored += 1
-                continue
-            status, saved = api.call("POST", "/api/admin/claims", payload)
-            if status == 201:
-                report.stored += 1
-                if isinstance(saved, dict) and saved.get("approved"):
-                    report.auto_published += 1
-                else:
-                    report.held += 1
-            elif status == 409:
-                report.already_known += 1
-            else:
-                report.errors.append(f"saving a claim answered {status}")
+            store(outcome.payload, api, known, report)
+
+    if supply_url is None:
+        supply_url = next(iter(env_list("SUPPLY_CHECK_URL")), None)
+    if supply_url and top_rows:
+        try:
+            second_rows = get_json(supply_url, 60.0, 40_000_000, readers.http)
+        except FetchError:
+            second_rows = None
+            report.lists_failed += 1
+        if second_rows is not None:
+            payloads, findings, skipped = supply.check(
+                top_rows, second_rows, listed, settings, readers, today, top_coin_urls, supply_url, registry.verified,
+            )
+            report.supply_checked = len(findings)
+            report.supply_gaps = len(payloads)
+            report.findings = findings
+            for reason, n in skipped.items():
+                report.skipped[f"supply: {reason}"] += n
+            for payload in payloads:
+                if report.stored >= max_claims:
+                    report.skipped["run limit reached"] += 1
+                    continue
+                store(payload, api, known, report)
 
     if api is not None:
         second_readings(queue, api, settings, readers, today, report)
@@ -256,3 +265,31 @@ def second_readings(
     status, body = api.call("GET", "/api/admin/corrections")
     if status == 200 and isinstance(body, dict):
         report.requests_open = len(body.get("items", []))
+
+
+def store(payload: dict[str, Any], api: AdminApi | None, known: set[str], report: RunReport) -> None:
+    """Send one claim to the site, which publishes it only if it passes every automatic check."""
+    if payload["slug"] in known:
+        report.already_known += 1
+        return
+    try:
+        ClaimCreate.model_validate(payload)  # same checks the server runs, including wording
+    except ValueError:
+        report.skipped["failed checks"] += 1
+        return
+    known.add(payload["slug"])
+    if api is None:
+        report.drafts.append(payload)
+        report.stored += 1
+        return
+    status, saved = api.call("POST", "/api/admin/claims", payload)
+    if status == 201:
+        report.stored += 1
+        if isinstance(saved, dict) and saved.get("approved"):
+            report.auto_published += 1
+        else:
+            report.held += 1
+    elif status == 409:
+        report.already_known += 1
+    else:
+        report.errors.append(f"saving a claim answered {status}")

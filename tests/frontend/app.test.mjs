@@ -113,7 +113,7 @@ test("list and claim pages render, text stays text, unsafe links are dropped", a
   const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
   assert.ok(links.includes("https://example.com/e"));
   assert.ok(links.includes("#/correct/demo-alpha")); // every result links to the correction form
-  assert.match(text, /quoted word for word/);
+  assert.match(text, /as shown in the linked source/);
   assert.match(text, /intent or honesty/);
   assert.match(text, /Reviewed and published on/);
   assert.doesNotMatch(text, /\b(lie|lied|fraud|scam)\b/i);

@@ -36,6 +36,8 @@ A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims
 - the gap is under 200% (`AUTO_MAX_GAP_PCT`), the reading is within 7 days of the claim, and no text uses words about intent
 - a result that says a figure is off was read again on a later day and both readings agree
 
+Every day it also runs a supply check that needs no news (`backend/finder/supply.py`). For each top coin that lives on one chain, it takes the maximum and total supply from two public market-data listings (`TOP_COINS_URLS` and `SUPPLY_CHECK_URL`), keeps a figure only when both listings agree within 1%, checks on-chain that the contract is the right token, and reads its total supply. Only gaps are saved: supply above the listed maximum, or more than 10% away from the listed total. The contract is read again on a later day before a gap goes public.
+
 Everything else stays private, with the reason shown on `/admin.html`. Reviewing it there is optional.
 
 Anyone can use the form on a result's page. A correction or takedown request hides the page straight away until you look at it on `/admin.html`. Set `AUTO_PUBLISH=0` on the site to stop automatic publishing at any time.

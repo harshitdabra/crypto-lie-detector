@@ -1,0 +1,240 @@
+"""Daily supply check: listed supply against the token contract, no news needed.
+
+For every top coin that lives on one chain, two public market-data listings
+give a maximum supply and a total supply. When both listings agree with each
+other (within 1%), that figure is compared with the total supply read straight
+from the token contract. Only gaps are saved:
+
+- the contract's total supply is above the listed maximum supply, or
+- the contract's total supply is more than the match limit away from the
+  listed total supply.
+
+Each number is checked against a second source before anything is saved: the
+listed figure against a second listing, and the contract (its symbol) on-chain.
+The site then reads the contract again on a later day before a gap can go
+public (see autopublish.py). The wording only compares numbers.
+
+Sources, set as https addresses:
+- TOP_COINS_URLS: ranked coins with "id", "symbol", "name", "total_supply" and
+  "max_supply" (the same list the self-filling watchlist uses).
+- SUPPLY_CHECK_URL: a second listing, a list of coins with "id", "symbol",
+  "name", "total_supply" and "max_supply". Each coin's own record is at
+  SUPPLY_CHECK_URL/<id>, which is used as its evidence link.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from ..config import Settings
+from ..measure.dispatch import NotMeasurable, Readers, measure
+from ..measure.evm import MeasureError
+from ..verdict import compute_verdict, MATCHES
+from .autolist import verify_contract
+from .pipeline import CHAIN_NAMES, claim_slug, fmt, summary_text
+from .registry import Project
+
+AGREE_PCT = 1.0
+MARKETS_PATH = re.compile(r"^(https://[^?#]+?)/coins/markets(?:[?#].*)?$")
+
+
+@dataclass(frozen=True)
+class Listing:
+    id: str
+    symbol: str
+    name: str
+    total: float | None
+    max: float | None
+
+
+@dataclass
+class Finding:
+    """One comparison, saved or not. Used for counts and for a private survey file."""
+    symbol: str
+    name: str
+    chain: str
+    kind: str
+    listed: float
+    onchain: float
+    gap_pct: float | None
+    verdict: str
+    links: list[str] = field(default_factory=list)
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _key(symbol: str, name: str) -> tuple[str, str]:
+    return symbol.upper(), re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def parse_listings(rows: Any) -> list[Listing]:
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        cid, sym, name = r.get("id"), r.get("symbol"), r.get("name")
+        if not (isinstance(cid, str) and isinstance(sym, str) and isinstance(name, str) and cid and sym and name):
+            continue
+        out.append(Listing(cid, sym.upper(), name.strip(), _num(r.get("total_supply")), _num(r.get("max_supply"))))
+    return out
+
+
+def index_second(rows: Any) -> dict[tuple[str, str], Listing]:
+    """Second listing by (symbol, name). A pair that appears twice is dropped as unclear."""
+    seen: dict[tuple[str, str], Listing | None] = {}
+    for item in parse_listings(rows):
+        k = _key(item.symbol, item.name)
+        seen[k] = None if k in seen else item
+    return {k: v for k, v in seen.items() if v is not None}
+
+
+def agree(a: float | None, b: float | None) -> float | None:
+    """The first figure, if both exist and are within AGREE_PCT of each other."""
+    if a is None or b is None:
+        return None
+    return a if abs(a - b) / max(a, b) * 100 <= AGREE_PCT else None
+
+
+def coin_link(top_urls: list[str], coin_id: str) -> str | None:
+    """Per-coin record in the first listing, from the ranked-list address."""
+    for url in top_urls:
+        m = MARKETS_PATH.match(url)
+        if m:
+            return f"{m.group(1)}/coins/{coin_id}"
+    return None
+
+
+def second_link(base: str, coin_id: str) -> str:
+    return f"{base.rstrip('/')}/{coin_id}"
+
+
+def _project_for(listing: Listing, projects: dict[tuple[str, str], Project]) -> Project | None:
+    return projects.get(_key(listing.symbol, listing.name))
+
+
+def check(
+    top_rows: list[dict],
+    second_rows: Any,
+    projects: list[Project],
+    settings: Settings,
+    readers: Readers,
+    today: date,
+    top_urls: list[str],
+    second_base: str,
+    cache: dict | None = None,
+) -> tuple[list[dict[str, Any]], list[Finding], dict[str, int]]:
+    """(claim payloads for the gaps, every comparison made, skip counts)."""
+    cache = {} if cache is None else cache
+    skipped: dict[str, int] = {}
+
+    def skip(reason: str) -> None:
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    second = index_second(second_rows)
+    by_key = {_key(p.symbol, p.name): p for p in projects if p.auto and p.from_watchlist and p.token}
+    payloads: list[dict[str, Any]] = []
+    findings: list[Finding] = []
+
+    for listing in parse_listings(top_rows):
+        project = _project_for(listing, by_key)
+        if project is None:
+            skip("not a single-chain token")
+            continue
+        other = second.get(_key(listing.symbol, listing.name))
+        if other is None:
+            skip("not in the second listing")
+            continue
+        figures = {
+            "max_supply": agree(listing.max, other.max),
+            "total_supply": agree(listing.total, other.total),
+        }
+        if not any(figures.values()):
+            skip("listings don't agree or give no supply")
+            continue
+        if settings.rpc_url_for(project.chain) is None:
+            skip("no endpoint for this chain")
+            continue
+        if not verify_contract(project, settings, readers, cache):
+            skip("contract check failed")
+            continue
+        metric = "spl_total_supply" if project.chain == "solana" else "erc20_total_supply"
+        base = {"metric": metric, "chain": project.chain, "token_address": project.token}
+        try:
+            onchain = measure(base, settings, readers)
+        except (NotMeasurable, MeasureError):
+            skip("could not read the contract")
+            continue
+
+        first_link = coin_link(top_urls, listing.id)
+        if first_link is None:
+            skip("no link to the listing")
+            continue
+        links = [first_link, second_link(second_base, other.id)]
+        explorer = settings.explorer_url_for(project.chain, project.token)
+        if explorer:
+            links.append(explorer)
+
+        for kind, listed in figures.items():
+            if listed is None:
+                continue
+            bound = "at_most" if kind == "max_supply" else "about"
+            result = compute_verdict(listed, onchain, settings.match_max_pct, settings.partly_max_pct, False, bound)
+            findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, onchain,
+                                    result.deviation_pct, result.verdict, links))
+            if result.verdict == MATCHES:
+                continue
+            payloads.append(_payload(kind, listed, onchain, bound, project, listing, links, today))
+    return payloads, findings, skipped
+
+
+def _payload(kind: str, listed: float, onchain: float, bound: str, project: Project, listing: Listing,
+             links: list[str], today: date) -> dict[str, Any]:
+    sym = listing.symbol
+    cname = CHAIN_NAMES.get(project.chain, project.chain)
+    what = "maximum supply" if kind == "max_supply" else "total supply"
+    quote = f"Two public market-data listings show a {what} of {fmt(listed)} {sym}."
+    method = (
+        f"Automatic check on {today.isoformat()}: two public market-data listings both give a {what} of "
+        f"{fmt(listed)} {sym} (within {AGREE_PCT:g}% of each other; both are linked below). The total supply "
+        f"of token contract {project.token} on {cname} was read at the latest block, adjusted for the token's "
+        f"decimals, after checking on-chain that the contract is this token. The contract is read again on a "
+        f"later day before the result is published. "
+        + ("A total supply above a listed maximum can mean the listing is out of date, more tokens were created "
+           "after the maximum was set, or the contract counts tokens in a different way. "
+           if kind == "max_supply" else
+           "Listings can leave out burned, locked or unissued tokens, so a gap can come from how each source "
+           "counts supply. ")
+        + "This compares numbers only and says nothing about why they differ."
+    )
+    label = "Maximum supply as listed" if kind == "max_supply" else "Total supply as listed"
+    return {
+        "origin": "auto",
+        "slug": claim_slug(sym, f"listed-{kind}", f"listing:{listing.id}", listed),
+        "project_name": listing.name[:120],
+        "claim_quote": quote[:2000],
+        "source_url": links[0],
+        "claim_date": today.isoformat(),
+        "metric": "spl_total_supply" if project.chain == "solana" else "erc20_total_supply",
+        "metric_label": label,
+        "metric_unit": sym[:40],
+        "claimed_value": listed,
+        "claim_bound": bound,
+        "chain": project.chain,
+        "token_address": project.token,
+        "holder_address": None,
+        "metric_ref": None,
+        "method": method[:4000],
+        "measured_value": onchain,
+        "confidence": "high" if len(links) >= 3 else "medium",  # high needs the on-chain record link too
+        "verdict_summary": summary_text(listed, onchain, bound, sym, today),
+        "evidence_links": links[:10],
+    }
