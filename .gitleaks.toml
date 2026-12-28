@@ -1,0 +1,14 @@
+# Settings for the secret scan in CI. Uses the standard rules, plus an
+# allow-list for public token contract addresses, which look like keys but are
+# public on-chain identifiers.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public token contract addresses"
+paths = ['''^data/watchlist\.json$''']
+regexes = [
+  '''^TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9$''',
+  '''^pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn$''',
+]
