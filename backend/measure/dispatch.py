@@ -45,9 +45,19 @@ def measure(claim: dict[str, Any], settings: Settings, readers: Readers | None =
             raise NotMeasurable("TVL_API_URL is not set")
         return tvl.read_tvl(base, claim["metric_ref"], timeout, readers.http)
 
-    url = settings.rpc_url_for(chain)
-    if url is None:
+    urls = settings.rpc_urls_for(chain)
+    if not urls:
         raise NotMeasurable(f"no RPC endpoint is set for chain '{chain}'")
+    last: MeasureError | None = None
+    for url in urls:  # a second endpoint stands in when the first one fails
+        try:
+            return _read_onchain(url, metric, chain, claim, timeout, readers)
+        except MeasureError as exc:
+            last = exc
+    raise last if last else MeasureError("RPC request failed")
+
+
+def _read_onchain(url: str, metric: str, chain: str, claim: dict[str, Any], timeout: float, readers: Readers) -> float:
     token, holder = claim.get("token_address"), claim.get("holder_address")
 
     if chain == "solana":

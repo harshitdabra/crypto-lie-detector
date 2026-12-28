@@ -38,6 +38,8 @@ A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims
 
 Every day it also runs a supply check that needs no news (`backend/finder/supply.py`). For each of the top 1000 coins (`SUPPLY_TOP_SIZE`) that lives on one chain, it takes the maximum and total supply from two public market-data listings (`TOP_COINS_URLS` and `SUPPLY_CHECK_URL`), keeps a figure only when both listings agree within 1%, checks on-chain that the contract is the right token, and reads its total supply. Only one kind of gap is saved: supply in the contract above the maximum both listings show. Gaps against a listed total are counted but not saved, because listings count burned and locked tokens differently. The contract is read again on a later day before a gap goes public.
 
+Free public endpoints for Ethereum, BNB Chain, Base, Arbitrum, Polygon, Optimism, Avalanche, Solana and Tron are built in, with a second one per chain in case the first fails, so no RPC secrets are needed (`RPC_URL_<CHAIN>` still wins when set). Tokens on several chains are added up across every chain they are on; because a bridged copy can be counted twice, a gap for them is never saved, and only a match goes on the board.
+
 Tokens whose contract matches both listings go on the public verified-supply board (`#/supply`), refreshed every day with links to both listings and the contract.
 
 Everything else stays private, with the reason shown on `/admin.html`. Reviewing it there is optional.

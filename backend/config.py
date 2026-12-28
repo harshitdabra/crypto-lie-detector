@@ -10,6 +10,36 @@ from dataclasses import dataclass, field
 
 MIN_ADMIN_TOKEN_LENGTH = 32
 
+# Free public endpoints that need no account or key, two per chain so one can stand in for the other.
+# RPC_URL_<CHAIN> in the environment is tried first. PUBLIC_RPC_DEFAULTS=0 turns these off.
+DEFAULT_RPC_URLS = {
+    "ethereum": ("https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com"),
+    "bsc": ("https://bsc-rpc.publicnode.com", "https://bsc-dataseed.bnbchain.org"),
+    "base": ("https://base-rpc.publicnode.com", "https://mainnet.base.org"),
+    "arbitrum": ("https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc"),
+    "polygon": ("https://polygon-bor-rpc.publicnode.com", "https://polygon-rpc.com"),
+    "optimism": ("https://optimism-rpc.publicnode.com", "https://mainnet.optimism.io"),
+    "avalanche": ("https://avalanche-c-chain-rpc.publicnode.com", "https://api.avax.network/ext/bc/C/rpc"),
+    "solana": ("https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"),
+    "tron": ("https://api.trongrid.io/jsonrpc", "https://tron-rpc.publicnode.com/jsonrpc"),
+}
+# Public pages for an address, used as the "View contract" link.
+DEFAULT_EXPLORER_URLS = {
+    "ethereum": "https://etherscan.io/address/{address}",
+    "bsc": "https://bscscan.com/address/{address}",
+    "base": "https://basescan.org/address/{address}",
+    "arbitrum": "https://arbiscan.io/address/{address}",
+    "polygon": "https://polygonscan.com/address/{address}",
+    "optimism": "https://optimistic.etherscan.io/address/{address}",
+    "avalanche": "https://snowtrace.io/address/{address}",
+    "solana": "https://solscan.io/account/{address}",
+    "tron": "https://tronscan.org/#/address/{address}",
+}
+
+
+def _defaults_on() -> bool:
+    return os.environ.get("PUBLIC_RPC_DEFAULTS", "1").strip() != "0"
+
 
 def _float(name: str, default: float) -> float:
     raw = os.environ.get(name)
@@ -57,13 +87,21 @@ class Settings:
     def admin_enabled(self) -> bool:
         return len(self.admin_token) >= MIN_ADMIN_TOKEN_LENGTH
 
-    def rpc_url_for(self, chain: str) -> str | None:
-        """RPC endpoint for a chain, from RPC_URL_<CHAIN>. Only https is accepted."""
+    def rpc_urls_for(self, chain: str) -> list[str]:
+        """Endpoints for a chain, in the order to try them: RPC_URL_<CHAIN> first, then the free defaults."""
         key = "RPC_URL_" + chain.upper().replace("-", "_")
-        url = os.environ.get(key, "").strip()
-        if not url.startswith("https://"):
-            return None
-        return url
+        urls = []
+        own = os.environ.get(key, "").strip()
+        if own.startswith("https://"):
+            urls.append(own)
+        if _defaults_on():
+            urls += [u for u in DEFAULT_RPC_URLS.get(chain, ()) if u not in urls]
+        return urls
+
+    def rpc_url_for(self, chain: str) -> str | None:
+        """First endpoint for a chain, or None when there is none. Only https is accepted."""
+        urls = self.rpc_urls_for(chain)
+        return urls[0] if urls else None
 
     def tvl_api_url(self) -> str | None:
         """Base address of a free TVL data service, from TVL_API_URL. Only https is accepted."""
@@ -74,6 +112,8 @@ class Settings:
         """Evidence link for an address, from EXPLORER_URL_<CHAIN> holding {address}."""
         key = "EXPLORER_URL_" + chain.upper().replace("-", "_")
         template = os.environ.get(key, "").strip()
+        if not template.startswith("https://") or "{address}" not in template:
+            template = DEFAULT_EXPLORER_URLS.get(chain, "") if _defaults_on() else ""
         if not template.startswith("https://") or "{address}" not in template:
             return None
         return template.replace("{address}", address)

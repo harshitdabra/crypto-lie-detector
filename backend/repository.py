@@ -500,22 +500,24 @@ class ClaimRepository:
                 self.db.run(
                     conn,
                     "INSERT INTO supply_checks (symbol, name, chain, token_address, listed_max, listed_total, "
-                    "contract_supply, status, links, checked_on) VALUES (:symbol, :name, :chain, :token_address, "
-                    ":listed_max, :listed_total, :contract_supply, :status, :links, :checked_on)",
-                    {**r, "links": json.dumps(r["links"])},
+                    "contract_supply, status, links, contracts, checked_on) VALUES (:symbol, :name, :chain, "
+                    ":token_address, :listed_max, :listed_total, :contract_supply, :status, :links, :contracts, "
+                    ":checked_on)",
+                    {**r, "links": json.dumps(r["links"]), "contracts": json.dumps(r.get("contracts") or [])},
                 )
         return len(rows)
 
     def list_supply(self) -> list[dict[str, Any]]:
         rows = self.db.fetch_all(
             "SELECT symbol, name, chain, token_address, listed_max, listed_total, contract_supply, status, links, "
-            "checked_on FROM supply_checks ORDER BY name, chain LIMIT 2000"
+            "contracts, checked_on FROM supply_checks ORDER BY name, chain LIMIT 2000"
         )
         for r in rows:
-            try:
-                r["links"] = json.loads(r["links"])
-            except (TypeError, json.JSONDecodeError):
-                r["links"] = []
+            for col in ("links", "contracts"):
+                try:
+                    r[col] = json.loads(r[col])
+                except (TypeError, json.JSONDecodeError):
+                    r[col] = []
         return rows
 
     def delete_draft(self, claim_id: int) -> None:

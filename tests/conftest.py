@@ -108,3 +108,9 @@ def ready_claim(**overrides):
         evidence_links=["https://example.com/evidence"],
         **overrides,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_public_endpoints(monkeypatch):
+    """Tests never reach real endpoints: the built-in public ones are off unless a test turns them on."""
+    monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "0")

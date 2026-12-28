@@ -235,6 +235,23 @@ class CorrectionCreate(_Strict):
         return _plain_text(v, "message")
 
 
+class SupplyContract(_Strict):
+    chain: str = Field(min_length=2, max_length=32)
+    address: str = Field(min_length=10, max_length=64)
+    link: str = Field(default="", max_length=2000)
+
+    @field_validator("link")
+    @classmethod
+    def _link(cls, v: str) -> str:
+        return validate_https_url(v) if v else ""
+
+    @model_validator(mode="after")
+    def _fits(self) -> "SupplyContract":
+        if not CHAIN_RE.match(self.chain) or not address_fits_chain(self.address, self.chain):
+            raise ValueError("contract address doesn't fit the chain")
+        return self
+
+
 class SupplyRow(_Strict):
     symbol: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=120)
@@ -245,6 +262,7 @@ class SupplyRow(_Strict):
     contract_supply: float
     status: Literal["within_max", "matches_total"]
     links: list[str] = Field(min_length=1, max_length=3)
+    contracts: list[SupplyContract] = Field(default_factory=list, max_length=8)
     checked_on: str
 
     @field_validator("chain")
@@ -280,7 +298,10 @@ class SupplyRow(_Strict):
 
     @model_validator(mode="after")
     def _address(self) -> "SupplyRow":
-        if not address_fits_chain(self.token_address, self.chain):
+        if self.chain == "multi-chain":
+            if len(self.contracts) < 2 or self.token_address not in {c.address for c in self.contracts}:
+                raise ValueError("a token on several chains needs its contracts")
+        elif not address_fits_chain(self.token_address, self.chain):
             raise ValueError("token_address doesn't fit the chain")
         return self
 

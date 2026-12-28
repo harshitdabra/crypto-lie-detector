@@ -214,13 +214,16 @@ function supplyCard(r) {
   const links = Array.isArray(r.links) ? r.links : [];
   const contractLink = links.length >= 3 ? links[2] : null; // the on-chain record; listing links stay off the page
   const unit = r.symbol ? ` ${r.symbol}` : "";
+  const contracts = Array.isArray(r.contracts) ? r.contracts.filter((c) => c && typeof c.chain === "string") : [];
+  const multi = r.chain === "multi-chain" && contracts.length > 1;
+  const chips = multi ? contracts.map((c) => el("span", { class: "chip" }, c.chain)) : [el("span", { class: "chip" }, r.chain)];
   return el("li", { class: "supply-card" },
     el("details", {},
       el("summary", {},
         el("span", { class: "supply-name" },
           el("strong", {}, r.name),
           el("span", { class: "muted" }, ` ${r.symbol}`),
-          el("span", { class: "chip" }, r.chain)),
+          chips),
         el("span", { class: "supply-figure" },
           el("span", { class: "muted small" }, "On-chain supply "),
           el("strong", {}, amount(r.contract_supply, unit))),
@@ -231,8 +234,12 @@ function supplyCard(r) {
         row("On-chain supply", amount(r.contract_supply, unit)),
         row("Status", SUPPLY_STATUS[r.status] ?? "Matched"),
         row("Checked on", formatDate(r.checked_on)),
-        row("Contract", el("code", {}, r.token_address)),
-        contractLink ? row("Proof", externalLink(contractLink, "View contract")) : null,
+        multi
+          ? row("Contracts", el("ul", { class: "contract-list" }, contracts.map((c) => el("li", {},
+              `${c.chain}: `, c.link ? externalLink(c.link, "View contract") : el("code", {}, c.address)))))
+          : row("Contract", el("code", {}, r.token_address)),
+        !multi && contractLink ? row("Proof", externalLink(contractLink, "View contract")) : null,
+        multi ? row("Note", "Supply added up across every chain the token is on.") : null,
       ),
     ),
   );

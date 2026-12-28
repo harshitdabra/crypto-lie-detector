@@ -83,6 +83,7 @@ form.correction textarea { min-height: 8rem; }
 .supply-figure { white-space: nowrap; }
 .chip { display: inline-block; margin-left: .5rem; font-size: .75rem; padding: .05rem .45rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
 .supply-facts { margin: 0 1rem 1rem; }
+.contract-list { list-style: none; padding: 0; margin: 0; }
 .supply-facts code { overflow-wrap: anywhere; word-break: break-all; }
 .pager { display: flex; align-items: center; justify-content: center; gap: .75rem; margin: 1rem 0; }
 .pager button[disabled] { opacity: .4; cursor: default; }

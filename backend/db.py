@@ -128,6 +128,7 @@ class Database:
 
     def _migrate(self, conn: Any) -> None:
         if self.kind == "postgres":
+            conn.execute("ALTER TABLE supply_checks ADD COLUMN IF NOT EXISTS contracts TEXT NOT NULL DEFAULT '[]'")
             for name, ddl in self._ADDED_COLUMNS:
                 conn.execute(f"ALTER TABLE claims ADD COLUMN IF NOT EXISTS {name} {ddl}")
             row = conn.execute(
@@ -137,6 +138,9 @@ class Database:
                 conn.execute("ALTER TABLE claims DROP CONSTRAINT IF EXISTS claims_metric_check")
                 conn.execute(f"ALTER TABLE claims ADD CONSTRAINT claims_metric_check {self._METRIC_CHECK}")
         else:
+            supply_cols = {r[1] for r in conn.execute("PRAGMA table_info(supply_checks)").fetchall()}
+            if "contracts" not in supply_cols:
+                conn.execute("ALTER TABLE supply_checks ADD COLUMN contracts TEXT NOT NULL DEFAULT '[]'")
             have = {r[1] for r in conn.execute("PRAGMA table_info(claims)").fetchall()}
             for name, ddl in self._ADDED_COLUMNS:
                 if name not in have:

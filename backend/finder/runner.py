@@ -223,9 +223,11 @@ def run(
             report.lists_failed += 1
         if second_rows is not None:
             supply_projects = autolist.build_projects(autolist.parse_top(top_rows), platforms or [], supply_size)
+            multi = autolist.multi_chain(autolist.parse_top(top_rows), platforms or [], supply_size)
             payloads, findings, skipped = supply.check(
                 top_rows[:supply_size], second_rows, supply_projects, settings, readers, today, top_coin_urls,
-                supply_url, registry.verified,
+                supply_url, registry.verified, multi=multi,
+                workers=int(os.environ.get("SUPPLY_WORKERS", "8") or 1),
             )
             report.supply_checked = len(findings)
             rows = supply.board_rows(findings, today)

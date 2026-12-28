@@ -41,7 +41,10 @@ PLATFORM_CHAINS = {
     "base": "base",
     "arbitrum-one": "arbitrum",
     "polygon-pos": "polygon",
+    "optimistic-ethereum": "optimism",
+    "avalanche": "avalanche",
 }
+MAX_CHAINS = 6
 MAX_TOP_BYTES = 5_000_000
 MAX_PLATFORMS_BYTES = 40_000_000
 NAME_RE = re.compile(r"^[^\x00-\x1f<>]{2,80}$")
@@ -62,6 +65,35 @@ def _single_chain(platforms: Any) -> tuple[str, str] | None:
     if chain == "tron" and not address.startswith("T"):
         return None
     return chain, (address.lower() if address.startswith("0x") else address)
+
+
+def multi_chain(top_ids: list[str], platforms: Any, top_size: int) -> dict[str, list[tuple[str, str]]]:
+    """Top coins spread over two or more chains, each one supported here: id -> [(chain, address)].
+
+    A coin with any contract on a chain that isn't supported is left out, because its supply
+    can't be added up in full.
+    """
+    if not isinstance(platforms, list):
+        return {}
+    top = set(top_ids[:top_size])
+    out: dict[str, list[tuple[str, str]]] = {}
+    for coin in platforms[:100_000]:
+        if not isinstance(coin, dict) or coin.get("id") not in top or not isinstance(coin.get("platforms"), dict):
+            continue
+        filled = {k: v.strip() for k, v in coin["platforms"].items()
+                  if isinstance(k, str) and k and isinstance(v, str) and v.strip()}
+        if not 2 <= len(filled) <= MAX_CHAINS:
+            continue
+        pairs = []
+        for platform, address in filled.items():
+            chain = PLATFORM_CHAINS.get(platform)
+            if chain is None or not address_fits_chain(address, chain) or (chain == "tron" and not address.startswith("T")):
+                pairs = []
+                break
+            pairs.append((chain, address.lower() if address.startswith("0x") else address))
+        if pairs and len({c for c, _ in pairs}) == len(pairs):
+            out[coin["id"]] = sorted(pairs)
+    return out
 
 
 def parse_top(data: Any) -> list[str]:
@@ -151,8 +183,7 @@ def verify_contract(project: Project, settings: Settings, readers: Readers, cach
     if cache is not None and key in cache:
         return cache[key]
     ok = False
-    url = settings.rpc_url_for(project.chain)
-    if url and project.token:
+    for url in settings.rpc_urls_for(project.chain) if project.token else []:
         try:
             if project.chain == "solana":
                 ok = solana.read_total_supply(url, project.token, settings.rpc_timeout_seconds, readers.rpc) > 0
@@ -160,8 +191,9 @@ def verify_contract(project: Project, settings: Settings, readers: Readers, cach
                 symbol = evm.read_symbol(url, _evm_address(project.chain, project.token),
                                          settings.rpc_timeout_seconds, readers.rpc)
                 ok = symbol.upper() == project.symbol.upper()
+            break  # the endpoint answered; its answer stands
         except MeasureError:
-            ok = False
+            continue  # try the next endpoint
     if cache is not None:
         cache[key] = ok
     return ok

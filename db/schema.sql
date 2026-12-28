@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS supply_checks (
     contract_supply DOUBLE PRECISION NOT NULL,
     status          TEXT NOT NULL CHECK (status IN ('within_max', 'matches_total')),
     links           TEXT NOT NULL DEFAULT '[]',
+    contracts       TEXT NOT NULL DEFAULT '[]',    -- JSON: [{"chain", "address", "link"}]
     checked_on      TEXT NOT NULL
 );
 

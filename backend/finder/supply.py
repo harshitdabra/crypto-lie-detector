@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -66,6 +67,7 @@ class Finding:
     verdict: str
     links: list[str] = field(default_factory=list)
     token: str = ""
+    contracts: list = field(default_factory=list)  # [{"chain", "address", "link"}]
 
 
 def _num(value: Any) -> float | None:
@@ -120,7 +122,7 @@ def expand_pages(urls: list[str], size: int) -> list[str]:
 
 
 def board_rows(findings: list[Finding], today: date) -> list[dict[str, Any]]:
-    """Rows for the public verified-supply board: tokens whose contract matches what both listings show.
+    """Rows for the public verified-supply board: tokens whose contract supply matches what both listings show.
 
     A token is listed when its supply is within the listed maximum, or (with no maximum listed) within
     the match limit of the listed total. Any gap keeps the token off the board.
@@ -134,6 +136,8 @@ def board_rows(findings: list[Finding], today: date) -> list[dict[str, Any]]:
             continue
         mx, tot = kinds.get("max_supply"), kinds.get("total_supply")
         first = mx or tot
+        contracts = [c for c in first.contracts if c.get("address")][:8]
+        explorer = contracts[0]["link"] if len(contracts) == 1 and contracts[0].get("link") else None
         rows.append({
             "symbol": first.symbol[:20],
             "name": first.name[:120],
@@ -143,7 +147,8 @@ def board_rows(findings: list[Finding], today: date) -> list[dict[str, Any]]:
             "listed_total": tot.listed if tot else None,
             "contract_supply": mx.onchain if mx else tot.onchain,
             "status": "within_max" if mx else "matches_total",
-            "links": first.links[:3],
+            "links": (first.links[:2] + [explorer]) if explorer else first.links[:2],
+            "contracts": contracts,
             "checked_on": today.isoformat(),
         })
     rows.sort(key=lambda r: (r["name"].lower(), r["chain"]))
@@ -167,6 +172,24 @@ def _project_for(listing: Listing, projects: dict[tuple[str, str], Project]) -> 
     return projects.get(_key(listing.symbol, listing.name))
 
 
+def _read_supply(project: Project, settings: Settings, readers: Readers) -> float:
+    metric = "spl_total_supply" if project.chain == "solana" else "erc20_total_supply"
+    return measure({"metric": metric, "chain": project.chain, "token_address": project.token}, settings, readers)
+
+
+def _burned(project: Project, settings: Settings, readers: Readers) -> float:
+    if project.chain in ("solana", "tron"):  # on Solana a burn lowers the supply itself
+        return 0.0
+    total = 0.0
+    for addr in BURN_ADDRESSES:
+        try:
+            total += measure({"metric": "erc20_balance", "chain": project.chain, "token_address": project.token,
+                              "holder_address": addr}, settings, readers)
+        except (NotMeasurable, MeasureError):
+            pass
+    return total
+
+
 def check(
     top_rows: list[dict],
     second_rows: Any,
@@ -177,70 +200,61 @@ def check(
     top_urls: list[str],
     second_base: str,
     cache: dict | None = None,
+    multi: dict[str, list[tuple[str, str]]] | None = None,
+    workers: int = 1,
 ) -> tuple[list[dict[str, Any]], list[Finding], dict[str, int]]:
-    """(claim payloads for the gaps, every comparison made, skip counts)."""
+    """(claim payloads for the gaps, every comparison made, skip counts).
+
+    Single-chain tokens can produce a saved gap (supply above the listed maximum). Tokens spread over
+    several chains are added up across every chain; bridged copies can be counted twice, so for them a
+    gap is never saved and only a match is used (for the verified-supply board).
+    """
     cache = {} if cache is None else cache
-    skipped: dict[str, int] = {}
-
-    def skip(reason: str) -> None:
-        skipped[reason] = skipped.get(reason, 0) + 1
-
+    multi = multi or {}
     second = index_second(second_rows)
     by_key = {_key(p.symbol, p.name): p for p in projects if p.auto and p.from_watchlist and p.token}
-    payloads: list[dict[str, Any]] = []
-    findings: list[Finding] = []
 
-    for listing in parse_listings(top_rows):
+    def one(listing: Listing) -> tuple[list[dict[str, Any]], list[Finding], list[str]]:
         project = _project_for(listing, by_key)
-        if project is None:
-            skip("not a single-chain token")
-            continue
+        contracts = multi.get(listing.id)
+        if project is None and not contracts:
+            return [], [], ["not on a supported chain"]
         other = second.get(_key(listing.symbol, listing.name))
         if other is None:
-            skip("not in the second listing")
-            continue
+            return [], [], ["not in the second listing"]
         figures = {
             "max_supply": agree(listing.max, other.max),
             "total_supply": agree(listing.total, other.total),
         }
         if not any(figures.values()):
-            skip("listings don't agree or give no supply")
-            continue
-        if settings.rpc_url_for(project.chain) is None:
-            skip("no endpoint for this chain")
-            continue
-        if not verify_contract(project, settings, readers, cache):
-            skip("contract check failed")
-            continue
-        metric = "spl_total_supply" if project.chain == "solana" else "erc20_total_supply"
-        base = {"metric": metric, "chain": project.chain, "token_address": project.token}
-        try:
-            onchain = measure(base, settings, readers)
-        except (NotMeasurable, MeasureError):
-            skip("could not read the contract")
-            continue
-        burned = 0.0
-        if project.chain not in ("solana", "tron"):  # on Solana a burn lowers the supply itself
-            for addr in BURN_ADDRESSES:
-                try:
-                    burned += measure({**base, "metric": "erc20_balance", "holder_address": addr}, settings, readers)
-                except (NotMeasurable, MeasureError):
-                    pass
-        effective = max(onchain - burned, 0.0)
-        reference = figures["total_supply"] or figures["max_supply"]
-        if effective < reference * FAR_BELOW:
-            skip("contract supply far below the listing, likely another copy of the token")
-            continue
-
+            return [], [], ["listings don't agree or give no supply"]
         first_link = coin_link(top_urls, listing.id)
         if first_link is None:
-            skip("no link to the listing")
-            continue
-        links = [first_link, second_link(second_base, other.id)]
+            return [], [], ["no link to the listing"]
+        listing_links = [first_link, second_link(second_base, other.id)]
+        if project is not None:
+            return _single(listing, project, figures, listing_links)
+        return _multi(listing, contracts, figures, listing_links)
+
+    def _single(listing, project, figures, listing_links):
+        if settings.rpc_url_for(project.chain) is None:
+            return [], [], ["no endpoint for this chain"]
+        if not verify_contract(project, settings, readers, cache):
+            return [], [], ["contract check failed"]
+        try:
+            onchain = _read_supply(project, settings, readers)
+        except (NotMeasurable, MeasureError):
+            return [], [], ["could not read the contract"]
+        effective = max(onchain - _burned(project, settings, readers), 0.0)
+        reference = figures["total_supply"] or figures["max_supply"]
+        if effective < reference * FAR_BELOW:
+            return [], [], ["contract supply far below the listing, likely another copy of the token"]
+        links = list(listing_links)
         explorer = settings.explorer_url_for(project.chain, project.token)
         if explorer:
             links.append(explorer)
-
+        contracts = [{"chain": project.chain, "address": project.token, "link": explorer or ""}]
+        payloads, findings, skips = [], [], []
         for kind, listed in figures.items():
             if listed is None:
                 continue
@@ -250,15 +264,63 @@ def check(
             bound = "at_most" if kind == "max_supply" else "about"
             result = compute_verdict(listed, value, settings.match_max_pct, settings.partly_max_pct, False, bound)
             findings.append(Finding(listing.symbol, listing.name, project.chain, kind, listed, value,
-                                    result.deviation_pct, result.verdict, links, project.token or ""))
+                                    result.deviation_pct, result.verdict, links, project.token or "", contracts))
             if result.verdict == MATCHES:
                 continue
             if kind == "total_supply":
                 # Listings count burned, locked and unissued tokens in different ways, so a gap here is
                 # often about method, not about the token. It is counted, never saved.
-                skip("total supply differs from the listing (not saved)")
+                skips.append("total supply differs from the listing (not saved)")
                 continue
             payloads.append(_payload(kind, listed, onchain, bound, project, listing, links, today))
+        return payloads, findings, skips
+
+    def _multi(listing, pairs, figures, listing_links):
+        total = effective = 0.0
+        contracts = []
+        for chain, address in pairs:
+            project = Project(name=listing.name, symbol=listing.symbol, chain=chain, token=address, auto=True)
+            if settings.rpc_url_for(chain) is None:
+                return [], [], ["no endpoint for one of its chains"]
+            if not verify_contract(project, settings, readers, cache):
+                return [], [], ["contract check failed on one of its chains"]
+            try:
+                supply = _read_supply(project, settings, readers)
+            except (NotMeasurable, MeasureError):
+                return [], [], ["could not read one of its contracts"]
+            total += supply
+            effective += max(supply - _burned(project, settings, readers), 0.0)
+            contracts.append({"chain": chain, "address": address,
+                              "link": settings.explorer_url_for(chain, address) or ""})
+        findings, skips = [], []
+        for kind, listed in figures.items():
+            if listed is None:
+                continue
+            value = total if kind == "max_supply" else effective
+            bound = "at_most" if kind == "max_supply" else "about"
+            result = compute_verdict(listed, value, settings.match_max_pct, settings.partly_max_pct, False, bound)
+            findings.append(Finding(listing.symbol, listing.name, "multi-chain", kind, listed, value,
+                                    result.deviation_pct, result.verdict, listing_links, contracts[0]["address"],
+                                    contracts))
+            if result.verdict != MATCHES:
+                skips.append("several chains, totals differ (bridged copies can count twice; not saved)")
+        return [], findings, skips
+
+    listings = parse_listings(top_rows)
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(one, listings))
+    else:
+        results = [one(listing) for listing in listings]
+
+    payloads: list[dict[str, Any]] = []
+    findings: list[Finding] = []
+    skipped: dict[str, int] = {}
+    for p, f, s in results:
+        payloads += p
+        findings += f
+        for reason in s:
+            skipped[reason] = skipped.get(reason, 0) + 1
     return payloads, findings, skipped
 
 

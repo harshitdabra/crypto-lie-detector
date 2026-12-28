@@ -96,7 +96,7 @@ def test_supply_above_listed_maximum_is_a_gap(env):
             assert find_blocked_words(payload[field]) == []
     # Steady matched (501M vs 500M/502M), so it is compared but not saved
     assert any(f.name == "Steady" and f.verdict == "matches" for f in findings)
-    assert skipped == {"not a single-chain token": 1, "total supply differs from the listing (not saved)": 1}
+    assert skipped == {"not on a supported chain": 1, "total supply differs from the listing (not saved)": 1}
 
 
 def test_supply_at_or_under_maximum_is_not_saved(env):
@@ -267,3 +267,104 @@ def test_board_upload_in_pieces(client, auth, env):
     assert report.errors == [] and client.get("/api/supply").json()["total"] == 95
     upload_board(api, rows[:3], report)
     assert client.get("/api/supply").json()["total"] == 3
+
+
+# -- several chains, free endpoints -----------------------------------------------------
+
+BSC_TOKEN = "0x" + "7" * 40
+MULTI_TOP = [{"id": "linked", "symbol": "lnk", "name": "Linked", "total_supply": 1_000_000_000, "max_supply": 1_000_000_000}]
+MULTI_SECOND = [{"id": "lnk-linked", "symbol": "LNK", "name": "Linked", "total_supply": 1_000_000_000, "max_supply": 1_000_000_000}]
+MULTI_PLATFORMS = [{"id": "linked", "symbol": "lnk", "name": "Linked", "platforms": {"ethereum": TOKEN, "binance-smart-chain": BSC_TOKEN}}]
+
+
+def multi_rpc(eth_supply, bsc_supply):
+    def rpc(url, payload, timeout):
+        call = payload["params"][0]
+        to, data = call["to"], call["data"]
+        if data.startswith(evm.SEL_SYMBOL):
+            return {"result": abi_string("LNK")}
+        if data.startswith(evm.SEL_TOTAL_SUPPLY):
+            return {"result": hex(int((eth_supply if to == TOKEN else bsc_supply) * 10**18))}
+        if data.startswith(evm.SEL_DECIMALS):
+            return {"result": hex(18)}
+        return {"error": {}}
+    return rpc
+
+
+def run_multi(rpc):
+    multi = autolist.multi_chain(["linked"], MULTI_PLATFORMS, 250)
+    return supply.check(MULTI_TOP, MULTI_SECOND, [], settings(), Readers(rpc=rpc), TODAY, [TOP_URL], SECOND,
+                        multi=multi, workers=4)
+
+
+def test_multi_chain_coins_need_every_chain_supported():
+    platforms = MULTI_PLATFORMS + [
+        {"id": "odd", "platforms": {"ethereum": TOKEN, "some-other-chain": OTHER}},
+        {"id": "one", "platforms": {"ethereum": TOKEN}},
+        {"id": "bad", "platforms": {"ethereum": TOKEN, "base": "0x12"}},
+    ]
+    multi = autolist.multi_chain(["linked", "odd", "one", "bad"], platforms, 250)
+    assert multi == {"linked": [("bsc", BSC_TOKEN), ("ethereum", TOKEN)]}
+
+
+def test_multi_chain_sum_that_matches_goes_on_the_board(monkeypatch):
+    monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "1")  # free endpoints and contract links built in
+    payloads, findings, skipped = run_multi(multi_rpc(600_000_000, 395_000_000))
+    assert payloads == [] and skipped == {}
+    assert {f.verdict for f in findings} == {"matches"}
+    rows = supply.board_rows(findings, TODAY)
+    assert len(rows) == 1 and rows[0]["chain"] == "multi-chain" and rows[0]["contract_supply"] == 995_000_000
+    assert [c["chain"] for c in rows[0]["contracts"]] == ["bsc", "ethereum"]
+    assert all(c["link"].startswith("https://") for c in rows[0]["contracts"])
+    assert rows[0]["links"] == [rows[0]["links"][0], rows[0]["links"][1]]  # no single contract link for several chains
+
+
+def test_multi_chain_gap_is_never_saved(monkeypatch):
+    monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "1")
+    payloads, findings, skipped = run_multi(multi_rpc(1_000_000_000, 1_000_000_000))  # bridged copy counted twice
+    assert payloads == []
+    assert skipped["several chains, totals differ (bridged copies can count twice; not saved)"] == 2
+    assert supply.board_rows(findings, TODAY) == []
+
+
+def test_multi_chain_needs_endpoints_for_every_chain():
+    payloads, findings, skipped = run_multi(multi_rpc(1, 1))  # public endpoints off in tests
+    assert payloads == [] and findings == [] and skipped == {"no endpoint for one of its chains": 1}
+
+
+def test_free_endpoints_and_fallback(monkeypatch):
+    from backend.measure.dispatch import measure
+    monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "1")
+    monkeypatch.setenv("RPC_URL_ETHEREUM", "https://own.example")
+    s = settings()
+    urls = s.rpc_urls_for("ethereum")
+    assert urls[0] == "https://own.example" and len(urls) == 3 and all(u.startswith("https://") for u in urls)
+    assert len(s.rpc_urls_for("bsc")) == 2 and s.rpc_urls_for("nowhere") == []
+    assert s.explorer_url_for("base", TOKEN).endswith(TOKEN)
+    calls = []
+
+    def flaky(url, payload, timeout):
+        calls.append(url)
+        if url == "https://own.example":
+            return {"error": {"code": -32000}}
+        return make_rpc({TOKEN: 42, OTHER: 1})(url, payload, timeout)
+
+    assert measure({"metric": "erc20_total_supply", "chain": "ethereum", "token_address": TOKEN}, s, Readers(rpc=flaky)) == 42
+    assert calls[0] == "https://own.example" and calls[1] != "https://own.example"
+    monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "0")
+    monkeypatch.delenv("RPC_URL_ETHEREUM")
+    assert s.rpc_urls_for("ethereum") == [] and s.explorer_url_for("ethereum", TOKEN) is None
+
+
+def test_board_accepts_multi_chain_rows(client, auth):
+    good = board_row(chain="multi-chain", contracts=[
+        {"chain": "ethereum", "address": TOKEN, "link": "https://eth.example/a"},
+        {"chain": "bsc", "address": BSC_TOKEN, "link": ""}])
+    assert client.post("/api/admin/supply", json={"replace": True, "rows": [good]}, headers=auth).status_code == 200
+    (item,) = client.get("/api/supply").json()["items"]
+    assert [c["chain"] for c in item["contracts"]] == ["ethereum", "bsc"]
+    bad = board_row(chain="multi-chain", contracts=[{"chain": "ethereum", "address": TOKEN}])
+    assert client.post("/api/admin/supply", json={"replace": True, "rows": [bad]}, headers=auth).status_code == 422
+    wrong = board_row(chain="multi-chain", contracts=[
+        {"chain": "solana", "address": TOKEN}, {"chain": "bsc", "address": BSC_TOKEN}])
+    assert client.post("/api/admin/supply", json={"replace": True, "rows": [wrong]}, headers=auth).status_code == 422

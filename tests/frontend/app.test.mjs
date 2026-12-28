@@ -273,3 +273,22 @@ test("empty supply board", async () => {
   await settle();
   assert.match(appRoot.textContent, /hasn't finished yet/);
 });
+
+test("supply board: token on several chains shows each contract", async () => {
+  responses = { "/api/supply": [200, { total: 1, items: [supplyItem(1, {
+    name: "Chainlink", symbol: "LINK", chain: "multi-chain", links: ["https://a.example/x", "https://b.example/x"],
+    contracts: [
+      { chain: "ethereum", address: "0x" + "1".repeat(40), link: "https://eth.example/address/1" },
+      { chain: "bsc", address: "0x" + "2".repeat(40), link: "https://bsc.example/address/2" },
+    ] })] }] };
+  window.location.hash = "#/supply";
+  await listeners.hashchange();
+  await settle();
+  const text = appRoot.textContent;
+  assert.match(text, /ethereum/);
+  assert.match(text, /bsc: View contract/);
+  assert.match(text, /added up across every chain/);
+  const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
+  assert.ok(links.includes("https://bsc.example/address/2"));
+  assert.ok(!links.some((h) => h && h.includes("a.example")));
+});
