@@ -17,6 +17,10 @@ on:
         description: "Second supply listing address, if the SUPPLY_CHECK_URL secret isn't set"
         type: string
         default: ""
+      survey_key:
+        description: "Survey only: a public key (PEM, base64 on one line) to lock the survey results into the log"
+        type: string
+        default: ""
       survey:
         description: "Survey only: compare every listed supply with its contract, save nothing, keep the results as a private file for 1 day"
         type: boolean
@@ -83,3 +87,18 @@ jobs:
           path: ${{ runner.temp }}/survey.json
           retention-days: 1
           if-no-files-found: ignore
+      - name: Lock survey results
+        # Prints the results only in locked form, readable with the matching private key.
+        if: ${{ inputs.survey && inputs.survey_key != '' }}
+        env:
+          SURVEY_KEY: ${{ inputs.survey_key }}
+        run: |
+          f="$RUNNER_TEMP/survey.json"
+          [ -f "$f" ] || exit 0
+          printf '%s' "$SURVEY_KEY" | base64 -d > "$RUNNER_TEMP/k.pem"
+          openssl rand -hex 32 > "$RUNNER_TEMP/s.key"
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in "$f" -out "$RUNNER_TEMP/s.enc" -pass file:"$RUNNER_TEMP/s.key"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/k.pem" -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/s.key" -out "$RUNNER_TEMP/k.enc"
+          echo "LOCKED-KEY $(base64 -w0 "$RUNNER_TEMP/k.enc")"
+          echo "LOCKED-DATA $(base64 -w0 "$RUNNER_TEMP/s.enc")"
+          rm -f "$RUNNER_TEMP/s.key" "$f"
