@@ -114,3 +114,4 @@ def ready_claim(**overrides):
 def _no_public_endpoints(monkeypatch):
     """Tests never reach real endpoints: the built-in public ones are off unless a test turns them on."""
     monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "0")
+    monkeypatch.setenv("LIST_PAUSE_SECONDS", "0")

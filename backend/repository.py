@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from .autopublish import hold_reasons
-from .config import Settings
+from .config import Settings, public_page
 from .db import Database
 from .models import check_metric_targets
 from .verdict import CANNOT_VERIFY, VERDICT_LABELS, compute_verdict
@@ -78,6 +78,9 @@ def to_public(row: dict[str, Any]) -> dict[str, Any]:
     data = _normalize(row)
     public = {col: data.get(col) for col in PUBLIC_COLUMNS}
     public["verdict_label"] = data.get("verdict_label", "")
+    # Links point to pages people can open, not raw data records.
+    public["source_url"] = public_page(public.get("source_url"))
+    public["evidence_links"] = [public_page(link) for link in public.get("evidence_links") or []]
     return public
 
 

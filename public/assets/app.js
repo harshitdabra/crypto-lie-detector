@@ -3,6 +3,10 @@
 import {
   CONFIDENCE_LABELS,
   SUPPLY_SORTS,
+  claimText,
+  isListedResult,
+  siteName,
+  withCompact,
   SUPPLY_STATUS,
   filterSupply,
   formatCompact,
@@ -75,7 +79,7 @@ function claimCard(claim) {
       { class: "card-link", href: `#/claim/${encodeURIComponent(claim.slug)}` },
       el("div", { class: "card-top" }, badge(claim.verdict), claim.is_demo ? el("span", { class: "demo" }, "DEMO") : null),
       el("h2", {}, claim.project_name),
-      el("p", { class: "quote" }, `"${claim.claim_quote}"`),
+      el("p", { class: "quote" }, claimText(claim)),
       el("p", { class: "muted" }, `${claim.metric_label} · ${claim.chain} · ${formatDate(claim.claim_date)}`),
     ),
   );
@@ -114,7 +118,14 @@ async function renderClaim(slug) {
   const unit = c.metric_unit ? ` ${c.metric_unit}` : "";
   const evidence = Array.isArray(c.evidence_links) ? c.evidence_links : [];
   // Results from the daily supply check compare a listed figure, not something a project said.
-  const listed = typeof c.metric_label === "string" && c.metric_label.endsWith("as listed");
+  const listed = isListedResult(c);
+  const summary = listed && typeof c.measured_value === "number"
+    ? `On-chain supply read on ${formatDate(c.measured_at)}: ${withCompact(c.measured_value, c.metric_unit)}` +
+      (typeof c.deviation_pct === "number" && c.deviation_pct > 0
+        ? `, ${c.deviation_pct.toFixed(1)}% ${c.measured_value > c.claimed_value ? "above" : "below"} the listed ${c.metric_label.replace(/ as listed$/, "").toLowerCase()} of ${withCompact(c.claimed_value, c.metric_unit)}.`
+        : ", in line with the listed figure.")
+    : c.verdict_summary;
+  const host = (link) => siteName(link) || "source";
   show(
     el("article", { class: "claim" },
       el("p", {}, el("a", { href: "#/" }, "Back to all results")),
@@ -122,19 +133,21 @@ async function renderClaim(slug) {
       el("div", { class: "card-top" }, badge(c.verdict), el("span", { class: "muted" }, CONFIDENCE_LABELS[c.confidence] ?? "")),
       el("h1", {}, c.project_name),
       el("p", { class: "muted small" }, "The figure being checked, as shown in the linked source:"),
-      el("blockquote", {}, `"${c.claim_quote}"`),
-      el("p", { class: "muted" }, "Published on ", formatDate(c.claim_date), " · ", externalLink(c.source_url, "where the claim was made")),
+      el("blockquote", {}, claimText(c)),
+      el("p", { class: "muted" }, listed ? "Listed on " : "Published on ", formatDate(c.claim_date), " · ",
+        externalLink(c.source_url, listed ? host(c.source_url) : "where the claim was made")),
       listed ? null : el("p", { class: "muted small" }, "If the source is a news report, the figure may come from the report rather than from the project itself."),
       el("h2", {}, "What the data shows"),
-      el("p", {}, c.verdict_summary),
+      el("p", {}, summary),
       el("dl", { class: "facts" },
         row("Metric", c.metric_label),
         row("Chain", c.chain),
-        row("Claimed", formatClaimed(c.claimed_value, c.claim_bound) + unit),
-        row("Measured", formatNumber(c.measured_value) + unit),
+        row(listed ? "Listed" : "Claimed", formatClaimed(c.claimed_value, c.claim_bound) + unit +
+          (typeof c.claimed_value === "number" ? ` (${formatCompact(c.claimed_value)})` : "")),
+        row(listed ? "On-chain" : "Measured", typeof c.measured_value === "number" ? withCompact(c.measured_value, c.metric_unit) : formatNumber(c.measured_value)),
         row("Gap", formatPct(c.deviation_pct)),
         row("Measured on", formatDate(c.measured_at)),
-        typeof c.confirm_value === "number" ? row("Second reading", `${formatNumber(c.confirm_value)}${unit} on ${formatDate(c.confirm_at)}`) : null,
+        typeof c.confirm_value === "number" ? row("Second reading", `${withCompact(c.confirm_value, c.metric_unit)} on ${formatDate(c.confirm_at)}`) : null,
         c.token_address ? row("Token contract", el("code", {}, c.token_address)) : null,
         c.holder_address ? row("Wallet checked", el("code", {}, c.holder_address)) : null,
       ),
@@ -142,9 +155,9 @@ async function renderClaim(slug) {
       el("p", { class: "pre" }, c.method),
       el("h2", {}, "Sources"),
       el("ul", {},
-        el("li", {}, externalLink(c.source_url, listed ? "Listed figure, record 1" : "Where the claim was made")),
+        el("li", {}, externalLink(c.source_url, listed ? `Listed figure on ${host(c.source_url)}` : "Where the claim was made")),
         evidence.filter((link) => link !== c.source_url).map((link, i) => el("li", {},
-          externalLink(link, listed ? (i === 0 ? "Listed figure, record 2" : "View contract") : `On-chain record ${i + 1}`))),
+          externalLink(link, listed ? (i === 0 ? `Listed figure on ${host(link)}` : `Contract on ${host(link)}`) : `On-chain record ${i + 1}`))),
       ),
       el("h2", {}, "Project reply"),
       el("p", { class: "muted" }, REPLY_LABELS[c.reply_status] ?? ""),

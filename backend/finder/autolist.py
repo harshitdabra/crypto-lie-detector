@@ -147,23 +147,32 @@ def fetch_lists(top_urls: list[str], platforms_url: str | None,
     """(ranked rows, platforms list or None, how many lists failed to load)."""
     failed = 0
     rows: list[dict] = []
+    platforms = None
+    if platforms_url:  # the biggest list first, while the free rate limit is still fresh
+        platforms = _get_with_retry(platforms_url, 60.0, MAX_PLATFORMS_BYTES, getter, pause)
+        if platforms is None:
+            failed += 1
     for i, url in enumerate(top_urls):
-        if i and pause:
+        if pause and (i or platforms_url):
             time.sleep(pause)  # free lists allow only a few calls a minute
-        try:
-            data = get_json(url, 30.0, MAX_TOP_BYTES, getter)
-        except FetchError:
+        data = _get_with_retry(url, 30.0, MAX_TOP_BYTES, getter, pause)
+        if data is None:
             failed += 1
             continue
         if isinstance(data, list):
             rows += [r for r in data[:1000] if isinstance(r, dict)]
-    platforms = None
-    if platforms_url:
-        try:
-            platforms = get_json(platforms_url, 60.0, MAX_PLATFORMS_BYTES, getter)
-        except FetchError:
-            failed += 1
     return rows, platforms, failed
+
+
+def _get_with_retry(url: str, timeout: float, max_bytes: int, getter: GetBytes, pause: float, tries: int = 3) -> Any:
+    """A free list can refuse for a short while when it is busy, so wait longer each time and try again."""
+    for attempt in range(tries):
+        try:
+            return get_json(url, timeout, max_bytes, getter)
+        except FetchError:
+            if attempt + 1 < tries and pause:
+                time.sleep(pause * 4 * (attempt + 1))
+    return None
 
 
 def load(top_urls: list[str], platforms_url: str | None, top_size: int,

@@ -6,6 +6,7 @@ Nothing secret lives in the code. Copy .env.example to .env for local work.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 
 MIN_ADMIN_TOKEN_LENGTH = 32
@@ -35,6 +36,24 @@ DEFAULT_EXPLORER_URLS = {
     "solana": "https://solscan.io/account/{address}",
     "tron": "https://tronscan.org/#/address/{address}",
 }
+
+
+# Raw list records mapped to the public page a person can open to check the same figure.
+PUBLIC_PAGES = (
+    (re.compile(r"^https://api\.coingecko\.com/api/v3/coins/([a-z0-9-]+)$"), "https://www.coingecko.com/en/coins/{id}"),
+    (re.compile(r"^https://api\.coinpaprika\.com/v1/tickers/([a-z0-9-]+)$"), "https://coinpaprika.com/coin/{id}/"),
+)
+
+
+def public_page(url: str) -> str:
+    """The page a person can open for a raw list record, or the address unchanged."""
+    if not isinstance(url, str):
+        return url
+    for pattern, page in PUBLIC_PAGES:
+        m = pattern.match(url)
+        if m:
+            return page.replace("{id}", m.group(1))
+    return url
 
 
 def _defaults_on() -> bool:

@@ -293,20 +293,24 @@ test("supply board: token on several chains shows each contract", async () => {
   assert.ok(!links.some((h) => h && h.includes("a.example")));
 });
 
-test("a listed-supply result names its proof links plainly", async () => {
+test("a listed-supply result reads plainly, with short figures and named sources", async () => {
   const listedClaim = {
-    ...claim, project_name: "COTI", metric_label: "Maximum supply as listed",
-    source_url: "https://a.example/coins/coti",
-    evidence_links: ["https://a.example/coins/coti", "https://b.example/tickers/coti", "https://chain.example/address/x"],
+    ...claim, project_name: "COTI", metric_label: "Maximum supply as listed", metric_unit: "COTI",
+    claim_bound: "at_most", claimed_value: 4910000000, measured_value: 5923982751.55, deviation_pct: 20.65,
+    claim_quote: "Two public market-data listings show a maximum supply of 4,910,000,000 COTI.",
+    source_url: "https://www.listing-one.example/en/coins/coti",
+    evidence_links: ["https://www.listing-one.example/en/coins/coti", "https://listing-two.example/coin/coti/", "https://chain.example/address/x"],
   };
   responses = { "/api/claims/demo-alpha": [200, listedClaim] };
   window.location.hash = "#/claim/demo-alpha";
   await listeners.hashchange();
   await settle();
   const text = appRoot.textContent;
-  assert.match(text, /Listed figure, record 1/);
-  assert.match(text, /Listed figure, record 2/);
-  assert.match(text, /View contract/);
-  assert.doesNotMatch(text, /On-chain record|news report|Where the claim was made/);
+  assert.match(text, /Listed maximum supply: at most 4,910,000,000 COTI \(4\.91B\)/);
+  assert.match(text, /5,923,982,751\.55 COTI \(5\.92B\), 20\.6% above the listed maximum supply of 4,910,000,000 COTI \(4\.91B\)/);
+  assert.match(text, /Listed figure on listing-one\.example/);
+  assert.match(text, /Listed figure on listing-two\.example/);
+  assert.match(text, /Contract on chain\.example/);
+  assert.doesNotMatch(text, /market-data listings|On-chain record|news report|where the claim was made/i);
   assert.doesNotMatch(text, /\b(fake|lie|lied|fraud|scam)\b/i);
 });

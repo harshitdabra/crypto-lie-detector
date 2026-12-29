@@ -139,3 +139,29 @@ export function paginate(items, page, perPage) {
   const current = Math.min(Math.max(1, Math.floor(page) || 1), pages);
   return { items: list.slice((current - 1) * per, current * per), page: current, pages, total: list.length };
 }
+
+// "4,910,000,000 COTI (4.91B)": the exact figure, then a short one people can read at a glance.
+export function withCompact(value, unit = "") {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "Not available";
+  const u = unit ? ` ${unit}` : "";
+  return `${formatNumber(value)}${u} (${formatCompact(value)})`;
+}
+
+// The site name from a link ("example.com"), so a source is named by the site a person will land on.
+export function siteName(url) {
+  const safe = safeHttpsUrl(url);
+  if (!safe) return "";
+  return new URL(safe).hostname.replace(/^www\./, "");
+}
+
+// Results from the daily supply check compare a listed figure, not words a project wrote.
+export function isListedResult(c) {
+  return typeof c?.metric_label === "string" && c.metric_label.endsWith("as listed");
+}
+
+export function claimText(c) {
+  if (!isListedResult(c)) return `"${c?.claim_quote ?? ""}"`;
+  const what = c.metric_label.replace(/ as listed$/, "").toLowerCase();
+  const prefix = c.claim_bound === "at_most" ? "at most " : "";
+  return `Listed ${what}: ${prefix}${withCompact(c.claimed_value, c.metric_unit)}`;
+}
