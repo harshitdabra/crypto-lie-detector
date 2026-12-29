@@ -59,3 +59,17 @@ def test_summary_api(client, auth):
 ])
 def test_summary_rejects_bad_input(client, auth, body):
     assert client.post("/api/admin/summary", json=body, headers=auth).status_code == 422
+
+
+def test_board_upload_stays_under_the_size_limit(client, auth):
+    from backend.finder.runner import AdminApi, RunReport, upload_board
+    from tests.conftest import ADMIN_TOKEN
+    from tests.test_runner import opener_for
+    market = {"rank": 40, "price": 0.9, "market_cap": 2.8e9, "fdv": 9e9, "circulating": 3.1e9, "total": 1e10,
+              "max": 1e10, "change_24h": -2.5}
+    long = "https://records.example/a-rather-long-path/for-a-coin/" + "x" * 150
+    rows = [board_row(symbol=f"T{i}", name=f"Token {i:03d}", links=[long, long, long], market=market) for i in range(120)]
+    report = RunReport()
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    upload_board(api, rows, report)
+    assert report.errors == [] and client.get("/api/supply").json()["total"] == 120

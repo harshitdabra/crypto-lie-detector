@@ -365,12 +365,21 @@ def store(payload: dict[str, Any], api: AdminApi | None, known: set[str], report
 
 
 def upload_board(api: AdminApi, rows: list[dict[str, Any]], report: RunReport, chunk: int = 40,
-                 path: str = "/api/admin/supply") -> None:
+                 path: str = "/api/admin/supply", max_bytes: int = 24_000) -> None:
     """Replace a board with today's rows, in small pieces to stay under the size limit."""
     if not rows:
         return
-    for i in range(0, len(rows), chunk):
-        status, _ = api.call("POST", path, {"replace": i == 0, "rows": rows[i:i + chunk]})
+    pieces: list[list[dict[str, Any]]] = [[]]
+    size = 0
+    for r in rows:
+        n = len(json.dumps(r)) + 2
+        if pieces[-1] and (len(pieces[-1]) >= chunk or size + n > max_bytes):
+            pieces.append([])
+            size = 0
+        pieces[-1].append(r)
+        size += n
+    for i, piece in enumerate(pieces):
+        status, _ = api.call("POST", path, {"replace": i == 0, "rows": piece})
         if status != 200:
             report.errors.append(f"saving {path.rsplit('/', 1)[-1]} answered {status}")
             return
