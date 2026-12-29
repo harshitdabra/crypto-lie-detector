@@ -44,6 +44,8 @@ Tokens whose contract matches both listings go on the public verified-supply boa
 
 Each single-chain token from that check is also read for what its contract can do (`backend/finder/powers.py`), using only free public endpoints and no keys: on EVM chains the deployed code (and the code behind an upgradeable proxy) is checked for functions that create new tokens, pause transfers or block addresses, and `owner()` shows whether no one, one wallet or another contract controls it; on Solana the mint and freeze authority and the top 10 accounts' share of supply are read. The results go on the Token watch page (`#/watch`) with no verdict, since a power in the code says nothing about whether it will be used.
 
+Each daily run also saves its counts (numbers only) for the home page, and keeps each token's rank, price, market cap, fully diluted value and circulating, total and maximum supply from the day of the check. The home page shows what the run checked and three plain lists: the large tokens with the biggest share of supply not circulating yet, tokens whose contract can create new tokens under one wallet's control, and contracts whose code can be changed. Every token has a profile page (`#/token/<chain>/<address>`) that puts its supply, contract controls, market figures and checked claims in one place.
+
 Everything else stays private, with the reason shown on `/admin.html`. Reviewing it there is optional.
 
 Anyone can use the form on a result's page. A correction or takedown request hides the page straight away until you look at it on `/admin.html`. Set `AUTO_PUBLISH=0` on the site to stop automatic publishing at any time.

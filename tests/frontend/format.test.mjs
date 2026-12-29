@@ -6,6 +6,11 @@ import {
   filterWatch,
   watchFlags,
   controllerLabel,
+  formatChange,
+  formatUsd,
+  mergeTokens,
+  supplyPicture,
+  worthALook,
   WATCH_HELP,
   WATCH_LABELS,
   formatCompact,
@@ -128,4 +133,34 @@ test("token watch labels and filters", () => {
 
 test("every token watch label has a plain explanation", () => {
   for (const label of Object.values(WATCH_LABELS)) assert.ok(WATCH_HELP[label]?.length > 20, label);
+});
+
+test("token context helpers", () => {
+  assert.equal(formatUsd(2.8e9), "$2.8B");
+  assert.equal(formatUsd(0.91234), "$0.9123");
+  assert.equal(formatUsd(null), "Not available");
+  assert.equal(formatChange(2.44), "+2.4%");
+  assert.equal(formatChange(-0.05), "-0.1%");
+  const p = supplyPicture({ circulating: 400, total: 1000, market_cap: 10, fdv: 25 });
+  assert.equal(p.against, "total");
+  assert.equal(Math.round(p.remainingPct), 60);
+  assert.equal(p.fdvRatio, 2.5);
+  assert.equal(supplyPicture({ circulating: 5 }), null);
+  assert.equal(supplyPicture({ circulating: 2000, max: 1000 }).remaining, 0);
+  assert.deepEqual(parseRoute("#/token/ethereum/0x" + "a".repeat(40)), { name: "token", chain: "ethereum", address: "0x" + "a".repeat(40) });
+  assert.deepEqual(parseRoute("#/token/Eth/<x>"), { name: "not_found" });
+});
+
+test("tokens join and fact lists", () => {
+  const big = { chain: "ethereum", token_address: "0xA", name: "Big", symbol: "B", market: { market_cap: 100, circulating: 10, max: 100 } };
+  const small = { chain: "ethereum", token_address: "0xb", name: "Small", symbol: "S", market: { market_cap: 5, circulating: 90, max: 100 } };
+  const tokens = mergeTokens([big, small], [{ chain: "ethereum", token_address: "0xa", name: "Big", symbol: "B",
+    can_mint: true, controller: "wallet", upgradeable: true, market: {} }]);
+  assert.equal(tokens.length, 2);
+  assert.equal(tokens[0].watch.can_mint, true);
+  assert.equal(tokens[0].market.market_cap, 100); // an empty market never replaces a full one
+  const look = worthALook(tokens);
+  assert.deepEqual(look.notCirculating.map((x) => x.t.name), ["Big"]);
+  assert.deepEqual(look.mintByOneWallet.map((t) => t.name), ["Big"]);
+  assert.deepEqual(look.changeable.map((t) => t.name), ["Big"]);
 });

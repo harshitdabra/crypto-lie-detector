@@ -77,6 +77,8 @@ export function parseRoute(hash) {
   if (path === "/corrections") return { name: "corrections" };
   if (path === "/supply") return { name: "supply" };
   if (path === "/watch") return { name: "watch" };
+  const t = path.match(/^\/token\/([a-z0-9-]{2,32})\/([A-Za-z0-9]{20,64})$/);
+  if (t) return { name: "token", chain: t[1], address: t[2] };
   const c = path.match(/^\/correct\/([^/?#]+)$/);
   if (c) {
     let slug;
@@ -229,4 +231,90 @@ export function watchFlags(r) {
 export function filterWatch(items, query, flag) {
   const f = Object.hasOwn(WATCH_FILTERS, flag) ? WATCH_FILTERS[flag] : WATCH_FILTERS.all;
   return filterSupply(items, query).filter((r) => f.test(r));
+}
+
+// -- Token context --------------------------------------------------------------------
+
+const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+// "$2.8B", "$0.9123", "$64,250": dollars, short for big numbers.
+export function formatUsd(value) {
+  const v = num(value);
+  if (v === null) return "Not available";
+  if (v >= 100000) return `$${formatCompact(v)}`;
+  const digits = v >= 1 ? 2 : v >= 0.01 ? 4 : 8;
+  return `$${new Intl.NumberFormat("en-US", { maximumFractionDigits: digits }).format(v)}`;
+}
+
+export function formatChange(value) {
+  const v = num(value);
+  if (v === null) return "Not available";
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+}
+
+export function tokenKey(chain, address) {
+  return `${String(chain)}:${String(address).toLowerCase()}`;
+}
+
+export function tokenHref(chain, address) {
+  return `#/token/${encodeURIComponent(chain)}/${encodeURIComponent(address)}`;
+}
+
+// How much of the supply is in circulation, against the maximum (or the total when there is no maximum).
+export function supplyPicture(market) {
+  const circulating = num(market?.circulating);
+  const max = num(market?.max);
+  const total = num(market?.total);
+  const cap = max ?? total;
+  if (circulating === null || cap === null || cap <= 0) return null;
+  const share = Math.min(circulating / cap, 1);
+  const mc = num(market?.market_cap);
+  const fdv = num(market?.fdv);
+  return {
+    circulating,
+    cap,
+    against: max !== null ? "maximum" : "total",
+    circulatingPct: share * 100,
+    remainingPct: (1 - share) * 100,
+    remaining: Math.max(cap - circulating, 0),
+    fdvRatio: mc && fdv && mc > 0 ? fdv / mc : null,
+  };
+}
+
+// One entry per token, joining the supply check and the contract read.
+export function mergeTokens(supplyItems, watchItems) {
+  const map = new Map();
+  const add = (row, kind) => {
+    if (!row || typeof row.chain !== "string" || typeof row.token_address !== "string") return;
+    const key = tokenKey(row.chain, row.token_address);
+    const t = map.get(key) ?? { chain: row.chain, token_address: row.token_address, name: row.name, symbol: row.symbol,
+      market: {}, supply: null, watch: null };
+    t[kind] = row;
+    if (row.market && Object.keys(row.market).length) t.market = row.market;
+    map.set(key, t);
+  };
+  (Array.isArray(supplyItems) ? supplyItems : []).forEach((r) => add(r, "supply"));
+  (Array.isArray(watchItems) ? watchItems : []).forEach((r) => add(r, "watch"));
+  return [...map.values()];
+}
+
+const capOf = (t) => num(t?.market?.market_cap) ?? 0;
+
+// Lists for the home page. Each one states a plain fact; none of them is a verdict.
+export function worthALook(tokens, size = 5) {
+  const list = Array.isArray(tokens) ? tokens : [];
+  const notCirculating = list
+    .map((t) => ({ t, p: supplyPicture(t.market) }))
+    .filter(({ t, p }) => p && p.remainingPct >= 30 && capOf(t) > 0)
+    .sort((a, b) => b.p.remainingPct - a.p.remainingPct || capOf(b.t) - capOf(a.t))
+    .slice(0, size);
+  const mintByOneWallet = list
+    .filter((t) => t.watch?.can_mint === true && t.watch?.controller === "wallet" && t.chain !== "solana")
+    .sort((a, b) => capOf(b) - capOf(a))
+    .slice(0, size);
+  const changeable = list
+    .filter((t) => t.watch?.upgradeable === true)
+    .sort((a, b) => capOf(b) - capOf(a))
+    .slice(0, size);
+  return { notCirculating, mintByOneWallet, changeable };
 }

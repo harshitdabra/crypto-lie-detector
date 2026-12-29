@@ -89,7 +89,8 @@ test("empty state", async () => {
   window.location.hash = "#/";
   await listeners.hashchange();
   await settle();
-  assert.match(appRoot.textContent, /No results published yet/);
+  assert.match(appRoot.textContent, /No gaps published yet/);
+  assert.match(appRoot.textContent, /Today's check/);
 });
 
 test("list and claim pages render, text stays text, unsafe links are dropped", async () => {
@@ -372,4 +373,84 @@ test("token watch: empty", async () => {
   await listeners.hashchange();
   await settle();
   assert.match(appRoot.textContent, /hasn't finished yet/);
+});
+
+
+const ADDR = "0x" + "3".repeat(40);
+const MARKET = { rank: 40, price: 0.9, market_cap: 2.8e9, fdv: 9e9, circulating: 3.1e9, total: 1e10, max: 1e10, change_24h: -2.5 };
+
+test("home page: run summary, results and plain fact lists", async () => {
+  responses = {
+    "/api/claims": [200, { items: [claim], total: 1 }],
+    "/api/summary": [200, { day: "2026-12-29", counts: { supply_compared: 334, supply_matched: 163, contracts_read: 97, can_mint: 32, stories_read: 80 } }],
+    "/api/supply": [200, { items: [supplyItem(1, { token_address: ADDR, name: "Ondo", symbol: "ONDO", market: MARKET })] }],
+    "/api/watch": [200, { items: [
+      watchItem(1, { token_address: ADDR, name: "Ondo", symbol: "ONDO", can_mint: true, controller: "wallet",
+        controller_address: "0x" + "9".repeat(40), upgradeable: true, market: MARKET }),
+    ] }],
+  };
+  window.location.hash = "#/";
+  await listeners.hashchange();
+  await settle();
+  const text = appRoot.textContent;
+  assert.match(text, /334supply figures compared/);
+  assert.match(text, /32can create new tokens/);
+  assert.match(text, /Most supply still to come/);
+  assert.match(text, /69% of the maximum supply is not circulating yet \(6\.9B of 10B\)\. Fully diluted value is 3\.2x the market cap\./);
+  assert.match(text, /Can create new tokens, controlled by one wallet/);
+  assert.match(text, /Controller 0x9999…9999/);
+  assert.match(text, /Contract code can be changed/);
+  const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
+  assert.ok(links.includes(`#/token/ethereum/${ADDR}`));
+  assert.doesNotMatch(text, /\u2014/);
+});
+
+test("home page still works when the extra data fails", async () => {
+  responses = { "/api/claims": [200, { items: [], total: 0 }], "/api/summary": [500, {}] };
+  window.location.hash = "#/";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /No gaps published yet/);
+  assert.doesNotMatch(appRoot.textContent, /Most supply still to come/);
+});
+
+test("token profile joins supply, controls, market and claims", async () => {
+  responses = {
+    "/api/supply": [200, { items: [supplyItem(2, { token_address: ADDR, chain: "ethereum", name: "Ondo", symbol: "ONDO", market: MARKET })] }],
+    "/api/watch": [200, { items: [watchItem(2, { token_address: ADDR, name: "Ondo", symbol: "ONDO", can_mint: true,
+      controller: "contract", controller_address: "0x" + "8".repeat(40), market: MARKET })] }],
+    "/api/claims": [200, { items: [{ ...claim, chain: "ethereum", token_address: ADDR.toUpperCase().replace("0X", "0x") }], total: 1 }],
+  };
+  window.location.hash = `#/token/ethereum/${ADDR}`;
+  await listeners.hashchange();
+  await settle();
+  const text = appRoot.textContent;
+  assert.match(text, /Ondo ONDO/);
+  assert.match(text, /Rank #40/);
+  assert.match(text, /\$2\.8Bmarket cap/);
+  assert.match(text, /-2\.5%change in 24 hours/);
+  assert.match(text, /31\.0% of the maximum supply is circulating\. The other 6\.9B ONDO can still reach the market\./);
+  assert.match(text, /Can create new tokens: The contract has a function/);
+  assert.match(text, /Another contract, often a multisig/);
+  assert.match(text, /Checked claims/);
+  assert.equal(appRoot.findAll((n) => n.className === "card").length, 1);
+  assert.match(text, /View contract on scan\.example/);
+  assert.equal(appRoot.findAll((n) => n.className === "bar-fill")[0].attrs.style, "width: 31.0%");
+});
+
+test("token profile for an unknown token", async () => {
+  responses = { "/api/supply": [200, { items: [] }], "/api/watch": [200, { items: [] }], "/api/claims": [200, { items: [] }] };
+  window.location.hash = `#/token/ethereum/${"0x" + "4".repeat(40)}`;
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /Page not found/);
+});
+
+test("cards link to the token profile", async () => {
+  responses = { "/api/watch": [200, { items: [watchItem(5, { token_address: ADDR, market: MARKET })] }] };
+  window.location.hash = "#/watch";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /Rank #40, market cap \$2\.8B, 31% of maximum supply circulating/);
+  assert.ok(appRoot.findAll((n) => n.tagName === "a").some((a) => a.attrs.href === `#/token/ethereum/${ADDR}`));
 });

@@ -10,6 +10,13 @@ import {
   SUPPLY_STATUS,
   filterSupply,
   WATCH_FILTERS,
+  formatChange,
+  formatUsd,
+  mergeTokens,
+  supplyPicture,
+  tokenHref,
+  tokenKey,
+  worthALook,
   WATCH_HELP,
   WATCH_LABELS,
   controllerLabel,
@@ -91,24 +98,79 @@ function claimCard(claim) {
   );
 }
 
-async function renderList() {
-  const data = await getJson("/api/claims?limit=50");
-  const items = data?.items ?? [];
-  if (items.length === 0) {
-    show(
-      el("section", { class: "empty" },
-        el("h1", {}, "No results published yet"),
-        el("p", {}, "Checks are in progress. Only clear-cut results are published, each with links to the claim and the on-chain record."),
-        el("p", {}, el("a", { href: "#/method" }, "See how claims are checked")),
-      ),
-    );
-    return;
+async function getJsonOrNull(path) {
+  try {
+    return await getJson(path);
+  } catch {
+    return null;
   }
+}
+
+function stat(value, label, hint) {
+  return el("div", { class: "stat", title: hint ?? "" },
+    el("strong", {}, typeof value === "number" ? formatNumber(value) : String(value ?? "")),
+    el("span", { class: "muted small" }, label));
+}
+
+function tokenLine(t, detail) {
+  const rank = typeof t.market?.rank === "number" ? `#${t.market.rank} ` : "";
+  return el("li", {},
+    el("a", { href: tokenHref(t.chain, t.token_address) }, el("strong", {}, t.name), ` ${t.symbol}`),
+    el("span", { class: "muted small" }, ` ${rank}${t.chain}`),
+    el("div", { class: "small" }, detail));
+}
+
+function shortAddress(a) {
+  if (typeof a !== "string" || !a) return "not shown";
+  return a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+}
+
+function remainingText(p) {
+  return `${p.remainingPct.toFixed(0)}% of the ${p.against} supply is not circulating yet ` +
+    `(${formatCompact(p.remaining)} of ${formatCompact(p.cap)})` +
+    (p.fdvRatio && p.fdvRatio >= 1.05 ? `. Fully diluted value is ${p.fdvRatio.toFixed(1)}x the market cap.` : ".");
+}
+
+async function renderList() {
+  const [claimsData, summary, supplyData, watchData] = await Promise.all([
+    getJson("/api/claims?limit=50"), getJsonOrNull("/api/summary"), getJsonOrNull("/api/supply"), getJsonOrNull("/api/watch"),
+  ]);
+  const items = claimsData?.items ?? [];
+  const counts = summary?.counts ?? {};
+  const tokens = mergeTokens(supplyData?.items, watchData?.items);
+  const look = worthALook(tokens);
+  const has = (k) => typeof counts[k] === "number";
+  const section = (title, intro, rows) => rows.length
+    ? el("section", { class: "panel" }, el("h2", {}, title), el("p", { class: "muted small" }, intro), el("ul", { class: "token-lines" }, rows))
+    : null;
+
   show(
     el("section", {},
-      el("h1", {}, "Results"),
-      el("p", { class: "muted" }, "Figures reported about crypto projects, compared with on-chain data."),
-      el("ul", { class: "cards" }, items.map(claimCard)),
+      el("h1", {}, "Today's check"),
+      el("p", {}, "Every morning, the top coins are read straight from their own contracts and compared with what their listings say, and figures from news and project announcements are checked against on-chain data. Here is what the latest run found."),
+      summary?.day
+        ? el("div", { class: "stats" },
+            has("supply_compared") ? stat(counts.supply_compared, "supply figures compared", "Listed maximum or total supply compared with the token's own contract") : null,
+            has("supply_matched") ? stat(counts.supply_matched, "tokens matched their listing", "Contract supply within the listed figures") : null,
+            has("contracts_read") ? stat(counts.contracts_read, "contracts read for admin controls") : null,
+            has("can_mint") ? stat(counts.can_mint, "can create new tokens") : null,
+            has("stories_read") ? stat(counts.stories_read, "news stories and official posts read") : null,
+            stat(formatDate(summary.day), "date of the run"))
+        : null,
+      el("h2", {}, "Published results"),
+      items.length
+        ? el("ul", { class: "cards" }, items.map(claimCard))
+        : el("p", { class: "muted" }, "No gaps published yet. A result goes public only when it is clear-cut and a second reading on a later day agrees."),
+      section("Most supply still to come",
+        "Large tokens with the biggest share of supply not circulating yet. That supply can reach the market later through unlocks or emissions, which dilutes current holders.",
+        look.notCirculating.map(({ t, p }) => tokenLine(t, remainingText(p)))),
+      section("Can create new tokens, controlled by one wallet",
+        "The contract has a function that adds new tokens, and a single key controls it. This shows what the code allows, not that it will be used.",
+        look.mintByOneWallet.map((t) => tokenLine(t, `Market cap ${formatUsd(t.market?.market_cap)}. Controller ${shortAddress(t.watch.controller_address)}.`))),
+      section("Contract code can be changed",
+        "These contracts are proxies, so whoever controls them can swap the code behind the token for new code.",
+        look.changeable.map((t) => tokenLine(t, `Market cap ${formatUsd(t.market?.market_cap)}.`))),
+      el("p", {}, el("a", { href: "#/supply" }, "See every token in the supply check"), " · ", el("a", { href: "#/watch" }, "See every contract in the token watch")),
       disclaimer(),
     ),
   );
@@ -155,6 +217,7 @@ async function renderClaim(slug) {
         row("Measured on", formatDate(c.measured_at)),
         typeof c.confirm_value === "number" ? row("Second reading", `${withCompact(c.confirm_value, c.metric_unit)} on ${formatDate(c.confirm_at)}`) : null,
         c.token_address ? row("Token contract", el("code", {}, c.token_address)) : null,
+        c.token_address && c.chain !== "multi-chain" ? row("More", el("a", { href: tokenHref(c.chain, c.token_address) }, "Full token profile")) : null,
         c.holder_address ? row("Wallet checked", el("code", {}, c.holder_address)) : null,
       ),
       el("h2", {}, "Method"),
@@ -235,6 +298,18 @@ function amount(value, unit) {
   return el("span", { title: `${formatNumber(value)}${unit}` }, formatCompact(value));
 }
 
+// "Rank #40, market cap $2.8B, 31% of max supply circulating" for the card details.
+function marketRow(market) {
+  if (!market || typeof market.market_cap !== "number") return null;
+  const p = supplyPicture(market);
+  const parts = [
+    typeof market.rank === "number" ? `Rank #${market.rank}` : null,
+    `market cap ${formatUsd(market.market_cap)}`,
+    p ? `${p.circulatingPct.toFixed(0)}% of ${p.against} supply circulating` : null,
+  ].filter(Boolean);
+  return row("Market", parts.join(", "));
+}
+
 function supplyCard(r) {
   const links = Array.isArray(r.links) ? r.links : [];
   const contractLink = links.length >= 3 ? links[2] : null; // the on-chain record; listing links stay off the page
@@ -258,7 +333,9 @@ function supplyCard(r) {
         row("Total supply", amount(r.listed_total, unit)),
         row("On-chain supply", amount(r.contract_supply, unit)),
         row("Status", SUPPLY_STATUS[r.status] ?? "Matched"),
+        marketRow(r.market),
         row("Checked on", formatDate(r.checked_on)),
+        row("More", el("a", { href: tokenHref(r.chain, r.token_address) }, "Full token profile")),
         multi
           ? row("Contracts", el("ul", { class: "contract-list" }, contracts.map((c) => el("li", {},
               `${c.chain}: `, c.link ? externalLink(c.link, "View contract") : el("code", {}, c.address)))))
@@ -356,7 +433,9 @@ function watchCard(r) {
         top10 ? row("Top 10 accounts hold", top10) : null,
         row("Contract", el("code", {}, r.token_address)),
         safeHttpsUrl(r.link) ? row("Proof", externalLink(r.link, `View contract on ${siteName(r.link)}`)) : null,
+        marketRow(r.market),
         row("Checked on", formatDate(r.checked_on)),
+        row("More", el("a", { href: tokenHref(r.chain, r.token_address) }, "Full token profile")),
       ),
     ),
   );
@@ -428,6 +507,88 @@ async function renderWatch() {
     ),
   );
   if (all.length) update();
+}
+
+function supplyBar(p) {
+  const pct = Math.max(0, Math.min(100, p.circulatingPct));
+  return el("div", { class: "bar", title: `${pct.toFixed(1)}% circulating`, role: "img",
+    "aria-label": `${pct.toFixed(0)}% of the ${p.against} supply is circulating` },
+    el("span", { class: "bar-fill", style: `width: ${pct.toFixed(1)}%` }));
+}
+
+async function renderToken(chain, address) {
+  const [supplyData, watchData, claimsData] = await Promise.all([
+    getJsonOrNull("/api/supply"), getJsonOrNull("/api/watch"), getJsonOrNull("/api/claims?limit=50"),
+  ]);
+  const key = tokenKey(chain, address);
+  const t = mergeTokens(supplyData?.items, watchData?.items).find((x) => tokenKey(x.chain, x.token_address) === key);
+  if (!t) return renderNotFound();
+  const m = t.market ?? {};
+  const unit = t.symbol ? ` ${t.symbol}` : "";
+  const p = supplyPicture(m);
+  const s = t.supply;
+  const w = t.watch;
+  const flags = w ? watchFlags(w) : [];
+  const claims = (claimsData?.items ?? []).filter((c) => c.token_address && tokenKey(c.chain, c.token_address) === key);
+  const proof = w?.link || (Array.isArray(s?.links) && s.links.length >= 3 ? s.links[2] : null);
+  const checked = s?.checked_on || w?.checked_on;
+  const solana = t.chain === "solana";
+
+  show(
+    el("article", { class: "claim" },
+      el("p", {}, el("a", { href: "#/" }, "Back to today's check")),
+      el("h1", {}, t.name, el("span", { class: "muted" }, ` ${t.symbol}`)),
+      el("p", {}, el("span", { class: "chip" }, t.chain), typeof m.rank === "number" ? el("span", { class: "chip" }, `Rank #${m.rank}`) : null),
+      el("div", { class: "stats" },
+        stat(formatUsd(m.price), "price"),
+        stat(formatChange(m.change_24h), "change in 24 hours"),
+        stat(formatUsd(m.market_cap), "market cap", "Price times the supply in circulation"),
+        stat(formatUsd(m.fdv), "fully diluted value", "Price times the maximum (or total) supply")),
+
+      el("h2", {}, "Supply"),
+      p
+        ? el("div", {},
+            supplyBar(p),
+            el("p", {}, `${p.circulatingPct.toFixed(1)}% of the ${p.against} supply is circulating. ` +
+              (p.remaining > 0 ? `The other ${formatCompact(p.remaining)}${unit} can still reach the market.` : "All of it is already in circulation.") +
+              (p.fdvRatio && p.fdvRatio >= 1.05 ? ` Fully diluted value is ${p.fdvRatio.toFixed(1)}x the market cap.` : "")))
+        : el("p", { class: "muted" }, "Circulating supply isn't available for this token."),
+      el("dl", { class: "facts" },
+        row("Circulating", typeof m.circulating === "number" ? withCompact(m.circulating, t.symbol) : "Not available"),
+        row("Total supply", typeof m.total === "number" ? withCompact(m.total, t.symbol) : "Not available"),
+        row("Max supply", typeof m.max === "number" ? withCompact(m.max, t.symbol) : "No maximum listed"),
+        s ? row("Supply in the contract", withCompact(s.contract_supply, t.symbol)) : null,
+        s ? row("Supply check", SUPPLY_STATUS[s.status] ?? "Matched") : row("Supply check", "Not on the matched list today"),
+      ),
+
+      el("h2", {}, "Contract controls"),
+      w
+        ? el("div", {},
+            el("p", { class: "flags" }, flags.length
+              ? flags.map((f) => el("span", { class: "badge badge-power", title: WATCH_HELP[f] ?? "" }, f))
+              : [el("span", { class: "badge badge-clean", title: WATCH_HELP[WATCH_LABELS.clean] }, WATCH_LABELS.clean)]),
+            el("ul", { class: "plain" }, flags.map((f) => el("li", {}, el("strong", {}, `${f}: `), WATCH_HELP[f] ?? ""))),
+            el("dl", { class: "facts" },
+              row(solana ? "Who can create or freeze tokens" : "Who controls the contract", controllerLabel(w.controller, w.chain)),
+              w.controller_address ? row("Controller address", el("code", {}, w.controller_address)) : null,
+              typeof w.top10_pct === "number" ? row("Top 10 accounts hold", `${w.top10_pct.toFixed(1)}%`) : null),
+            el("p", { class: "muted small" }, "A control in the code shows what the contract can do, not whether it will be used."))
+        : el("p", { class: "muted" }, "This contract wasn't read for admin controls today."),
+
+      el("h2", {}, "Checked claims"),
+      claims.length
+        ? el("ul", { class: "cards" }, claims.map(claimCard))
+        : el("p", { class: "muted" }, "No published result for this token. Its figures matched, or no claim about it has been checked yet."),
+
+      el("h2", {}, "Check it yourself"),
+      el("dl", { class: "facts" },
+        row("Contract", el("code", {}, t.token_address)),
+        safeHttpsUrl(proof) ? row("Proof", externalLink(proof, `View contract on ${siteName(proof)}`)) : null,
+        checked ? row("Read on", formatDate(checked)) : null),
+      el("p", { class: "muted small" }, "Market figures are from the day of the check and change all the time."),
+      disclaimer(),
+    ),
+  );
 }
 
 function renderCorrections() {
@@ -528,6 +689,7 @@ async function route() {
     else if (r.name === "corrections") renderCorrections();
     else if (r.name === "supply") await renderSupply();
     else if (r.name === "watch") await renderWatch();
+    else if (r.name === "token") await renderToken(r.chain, r.address);
     else if (r.name === "correct") await renderCorrect(r.slug);
     else renderNotFound();
   } catch {

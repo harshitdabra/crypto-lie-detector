@@ -39,6 +39,18 @@ BOOL_COLUMNS = ("approved", "is_demo", "force_cannot_verify", "preapproved", "re
 CORRECTION_HIDES = ("correction", "takedown")  # these take the page off the site until you look at it
 
 
+
+def _market_json(market: Any) -> str:
+    return json.dumps({k: v for k, v in market.items() if v is not None} if isinstance(market, dict) else {})
+
+
+def _market_load(raw: Any) -> dict[str, Any]:
+    try:
+        value = json.loads(raw) if raw else {}
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
 class NotFound(Exception):
     pass
 
@@ -503,17 +515,18 @@ class ClaimRepository:
                 self.db.run(
                     conn,
                     "INSERT INTO supply_checks (symbol, name, chain, token_address, listed_max, listed_total, "
-                    "contract_supply, status, links, contracts, checked_on) VALUES (:symbol, :name, :chain, "
+                    "contract_supply, status, links, contracts, checked_on, market) VALUES (:symbol, :name, :chain, "
                     ":token_address, :listed_max, :listed_total, :contract_supply, :status, :links, :contracts, "
-                    ":checked_on)",
-                    {**r, "links": json.dumps(r["links"]), "contracts": json.dumps(r.get("contracts") or [])},
+                    ":checked_on, :market)",
+                    {**r, "links": json.dumps(r["links"]), "contracts": json.dumps(r.get("contracts") or []),
+                     "market": _market_json(r.get("market"))},
                 )
         return len(rows)
 
     def list_supply(self) -> list[dict[str, Any]]:
         rows = self.db.fetch_all(
             "SELECT symbol, name, chain, token_address, listed_max, listed_total, contract_supply, status, links, "
-            "contracts, checked_on FROM supply_checks ORDER BY name, chain LIMIT 2000"
+            "contracts, checked_on, market FROM supply_checks ORDER BY name, chain LIMIT 2000"
         )
         for r in rows:
             for col in ("links", "contracts"):
@@ -521,11 +534,12 @@ class ClaimRepository:
                     r[col] = json.loads(r[col])
                 except (TypeError, json.JSONDecodeError):
                     r[col] = []
+            r["market"] = _market_load(r.get("market"))
         return rows
 
     # -- token watch ---------------------------------------------------------------
     WATCH_COLUMNS = ("symbol", "name", "chain", "token_address", "can_mint", "can_pause", "can_block",
-                     "upgradeable", "controller", "controller_address", "top10_pct", "link", "checked_on")
+                     "upgradeable", "controller", "controller_address", "top10_pct", "link", "checked_on", "market")
 
     def save_watch(self, rows: list[dict[str, Any]], replace: bool) -> int:
         cols = self.WATCH_COLUMNS
@@ -535,18 +549,36 @@ class ClaimRepository:
             if replace:
                 self.db.run(conn, "DELETE FROM token_watch")
             for r in rows:
-                self.db.run(conn, sql, {c: r.get(c) for c in cols})
+                self.db.run(conn, sql, {**{c: r.get(c) for c in cols}, "market": _market_json(r.get("market"))})
         return len(rows)
 
     def list_watch(self) -> list[dict[str, Any]]:
         rows = self.db.fetch_all(
             "SELECT symbol, name, chain, token_address, can_mint, can_pause, can_block, upgradeable, controller, "
-            "controller_address, top10_pct, link, checked_on FROM token_watch ORDER BY name, chain LIMIT 3000"
+            "controller_address, top10_pct, link, checked_on, market FROM token_watch ORDER BY name, chain LIMIT 3000"
         )
         for r in rows:
             for col in ("can_mint", "can_pause", "can_block", "upgradeable"):
                 r[col] = bool(r[col])
+            r["market"] = _market_load(r.get("market"))
         return rows
+
+    # -- daily run summary -----------------------------------------------------------
+    def save_summary(self, day: str, counts: dict[str, int]) -> None:
+        with self.db.transaction() as conn:
+            self.db.run(conn, "DELETE FROM run_summary WHERE day = :day", {"day": day})
+            self.db.run(conn, "INSERT INTO run_summary (day, counts) VALUES (:day, :counts)",
+                        {"day": day, "counts": json.dumps(counts)})
+
+    def latest_summary(self) -> dict[str, Any] | None:
+        row = self.db.fetch_one("SELECT day, counts FROM run_summary ORDER BY day DESC LIMIT 1")
+        if row is None:
+            return None
+        try:
+            counts = json.loads(row["counts"])
+        except (TypeError, json.JSONDecodeError):
+            counts = {}
+        return {"day": row["day"], "counts": counts if isinstance(counts, dict) else {}}
 
     def delete_draft(self, claim_id: int) -> None:
         claim = self.get(claim_id)

@@ -31,7 +31,7 @@ from .measure import evm
 from .measure.dispatch import NotMeasurable, Readers, measure
 from .net import GetBytes, get_bytes
 from .models import (
-    ClaimCreate, ClaimUpdate, ContactRequest, CorrectionCreate, SecondReading, SupplyUpload, WatchUpload,
+    ClaimCreate, ClaimUpdate, ContactRequest, CorrectionCreate, RunSummary, SecondReading, SupplyUpload, WatchUpload,
 )
 from .repository import ClaimRepository, Conflict, NotFound, RuleError
 from .security import (
@@ -259,6 +259,10 @@ def create_app(
         rows = await run_in_threadpool(with_schema_retry, repo.list_watch)
         return JSONResponse({"items": rows, "total": len(rows)}, headers={"Cache-Control": "public, max-age=300"})
 
+    async def run_summary(request: Request) -> Response:
+        summary = await run_in_threadpool(with_schema_retry, repo.latest_summary)
+        return JSONResponse(summary or {"day": None, "counts": {}}, headers={"Cache-Control": "public, max-age=300"})
+
     async def submit_correction(request: Request) -> Response:
         ip = client_ip(request, settings.trust_proxy)
         if not limiter.allow("correct:" + ip, settings.correction_rate_per_hour, 3600):
@@ -359,6 +363,12 @@ def create_app(
         return JSONResponse({"saved": saved})
 
     @admin_route
+    async def admin_summary(request: Request) -> Response:
+        data = RunSummary.model_validate(await read_json(request))
+        await run_in_threadpool(repo.save_summary, data.day, data.counts)
+        return JSONResponse({"saved": True})
+
+    @admin_route
     async def admin_watch(request: Request) -> Response:
         data = WatchUpload.model_validate(await read_json(request))
         saved = await run_in_threadpool(repo.save_watch, [r.model_dump() for r in data.rows], data.replace)
@@ -415,6 +425,8 @@ def create_app(
         Route("/api/supply", supply_board, methods=["GET"]),
         Route("/api/watch", token_watch, methods=["GET"]),
         Route("/api/admin/watch", admin_watch, methods=["POST"]),
+        Route("/api/summary", run_summary, methods=["GET"]),
+        Route("/api/admin/summary", admin_summary, methods=["POST"]),
         Route("/api/admin/supply", admin_supply, methods=["POST"]),
         Route("/api/admin/claims", admin_list, methods=["GET"]),
         Route("/api/admin/claims", admin_create, methods=["POST"]),

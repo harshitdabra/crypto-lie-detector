@@ -102,6 +102,17 @@ class RunReport:
     official_blogs: int = 0
     official_forums: int = 0
     official_posts: int = 0
+    can_mint: int = 0
+    one_wallet: int = 0
+
+    def public_counts(self) -> dict[str, int]:
+        """Numbers only, for the home page. Nothing that names a token or a held result."""
+        return {
+            "supply_compared": self.supply_checked, "supply_matched": self.supply_verified,
+            "contracts_read": self.watched, "can_mint": self.can_mint, "one_wallet": self.one_wallet,
+            "stories_read": self.items, "official_sites": self.official_sites,
+            "official_posts": self.official_posts, "claims_spotted": self.candidates, "claims_saved": self.stored,
+        }
     watch_failed: int = 0
     findings: list = field(default_factory=list)
     items: int = 0
@@ -269,6 +280,11 @@ def run(
             watch = watch_rows(findings, settings, readers, today, report,
                                workers=int(os.environ.get("SUPPLY_WORKERS", "8") or 1))
             report.watched = len(watch)
+            markets = supply.market_index(top_rows)
+            supply.with_market(rows, markets)
+            supply.with_market(watch, markets)
+            report.can_mint = sum(1 for w in watch if w.get("can_mint"))
+            report.one_wallet = sum(1 for w in watch if w.get("controller") == "wallet" and w.get("chain") != "solana")
             if api is not None:
                 upload_board(api, rows, report)
                 upload_board(api, watch, report, path="/api/admin/watch")
@@ -289,6 +305,9 @@ def run(
             report.published = len(body.get("published", []))
         else:
             report.errors.append(f"publish step answered {status}")
+        status, _ = api.call("POST", "/api/admin/summary", {"day": today.isoformat(), "counts": report.public_counts()})
+        if status != 200:
+            report.errors.append(f"saving the run summary answered {status}")
     return report
 
 

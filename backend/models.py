@@ -253,6 +253,55 @@ class SupplyContract(_Strict):
         return self
 
 
+class Market(_Strict):
+    """Market context for one token on the day it was checked. Every field is optional."""
+    rank: int | None = Field(default=None, ge=1, le=100_000)
+    price: float | None = None
+    market_cap: float | None = None
+    fdv: float | None = None
+    circulating: float | None = None
+    total: float | None = None
+    max: float | None = None
+    change_24h: float | None = None
+
+    @field_validator("price", "market_cap", "fdv", "circulating", "total", "max")
+    @classmethod
+    def _amount(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or v < 0):
+            raise ValueError("number must be finite, zero or more")
+        return v
+
+    @field_validator("change_24h")
+    @classmethod
+    def _change(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or not -100 <= v <= 100_000):
+            raise ValueError("change out of range")
+        return v
+
+
+SUMMARY_KEYS = (
+    "supply_compared", "supply_matched", "contracts_read", "can_mint", "one_wallet", "stories_read",
+    "official_sites", "official_posts", "claims_spotted", "claims_saved",
+)
+
+
+class RunSummary(_Strict):
+    day: str
+    counts: dict[str, int]
+
+    @field_validator("day")
+    @classmethod
+    def _day(cls, v: str) -> str:
+        return validate_iso_date(v)
+
+    @field_validator("counts")
+    @classmethod
+    def _counts(cls, v: dict[str, int]) -> dict[str, int]:
+        if set(v) - set(SUMMARY_KEYS) or any(not 0 <= n <= 10_000_000 for n in v.values()):
+            raise ValueError("unknown count or count out of range")
+        return v
+
+
 class SupplyRow(_Strict):
     symbol: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=120)
@@ -265,6 +314,7 @@ class SupplyRow(_Strict):
     links: list[str] = Field(min_length=1, max_length=3)
     contracts: list[SupplyContract] = Field(default_factory=list, max_length=8)
     checked_on: str
+    market: Market | None = None
 
     @field_validator("chain")
     @classmethod
@@ -321,6 +371,7 @@ class WatchRow(_Strict):
     top10_pct: float | None = None
     link: str = Field(default="", max_length=2000)
     checked_on: str
+    market: Market | None = None
 
     @field_validator("symbol", "name")
     @classmethod

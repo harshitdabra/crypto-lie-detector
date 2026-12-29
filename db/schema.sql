@@ -79,7 +79,8 @@ CREATE TABLE IF NOT EXISTS supply_checks (
     status          TEXT NOT NULL CHECK (status IN ('within_max', 'matches_total')),
     links           TEXT NOT NULL DEFAULT '[]',
     contracts       TEXT NOT NULL DEFAULT '[]',    -- JSON: [{"chain", "address", "link"}]
-    checked_on      TEXT NOT NULL
+    checked_on      TEXT NOT NULL,
+    market          TEXT NOT NULL DEFAULT '{}'     -- JSON: rank, price, market cap and supply on that day
 );
 
 -- Token watch: what each token contract can do, read from the chain. Replaced by every daily run.
@@ -97,7 +98,14 @@ CREATE TABLE IF NOT EXISTS token_watch (
     controller_address TEXT NOT NULL DEFAULT '',
     top10_pct          DOUBLE PRECISION,
     link               TEXT NOT NULL DEFAULT '',
-    checked_on         TEXT NOT NULL
+    checked_on         TEXT NOT NULL,
+    market             TEXT NOT NULL DEFAULT '{}'
+);
+
+-- Counts from the latest daily run, shown on the home page. No names, only numbers.
+CREATE TABLE IF NOT EXISTS run_summary (
+    day     TEXT PRIMARY KEY,
+    counts  TEXT NOT NULL
 );
 
 -- Correction, reply and takedown requests sent from the public site.

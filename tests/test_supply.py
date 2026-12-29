@@ -176,6 +176,9 @@ def test_daily_run_finds_gap_and_publishes_after_second_reading(client, auth, tm
     assert client.get("/api/claims").json()["items"] == []
     watch = client.get("/api/watch").json()["items"]
     assert first.watched == len(watch) >= 2 and all(w["can_mint"] for w in watch)
+    summary = client.get("/api/summary").json()
+    assert summary["day"] == "2026-12-28" and summary["counts"]["supply_compared"] == 3
+    assert summary["counts"]["can_mint"] == len(watch)
 
     monkeypatch.setattr(repo_module, "now_iso", lambda: "2026-12-29T06:00:00+00:00")
     second = run(now=now + timedelta(days=1), **common)

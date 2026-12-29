@@ -121,6 +121,38 @@ def expand_pages(urls: list[str], size: int) -> list[str]:
     return [re.sub(r"([?&])page=1(?=&|$)", rf"\g<1>page={n}", url) for n in range(1, pages + 1)]
 
 
+def market_index(rows: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    """Market context from the ranked list, by (symbol, name): rank, price, market cap and supply."""
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("symbol"), str) or not isinstance(r.get("name"), str):
+            continue
+        rank = r.get("market_cap_rank")
+        change = r.get("price_change_percentage_24h")
+        market = {
+            "rank": rank if isinstance(rank, int) and not isinstance(rank, bool) and 1 <= rank <= 100_000 else None,
+            "price": _num(r.get("current_price")),
+            "market_cap": _num(r.get("market_cap")),
+            "fdv": _num(r.get("fully_diluted_valuation")),
+            "circulating": _num(r.get("circulating_supply")),
+            "total": _num(r.get("total_supply")),
+            "max": _num(r.get("max_supply")),
+            "change_24h": (float(change) if isinstance(change, (int, float)) and not isinstance(change, bool)
+                           and math.isfinite(change) and -100 <= change <= 100_000 else None),
+        }
+        out.setdefault(_key(r["symbol"].upper(), r["name"].strip()), {k: v for k, v in market.items() if v is not None})
+    return out
+
+
+def with_market(rows: list[dict[str, Any]], index: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each row with its market context added, where the ranked list has the token."""
+    for r in rows:
+        m = index.get(_key(r["symbol"].upper(), r["name"]))
+        if m:
+            r["market"] = m
+    return rows
+
+
 def board_rows(findings: list[Finding], today: date) -> list[dict[str, Any]]:
     """Rows for the public verified-supply board: tokens whose contract supply matches what both listings show.
 
