@@ -186,11 +186,11 @@ def test_watch_api(client, auth):
     assert client.get("/api/watch").json() == {"items": [], "total": 0}
     assert client.post("/api/admin/watch", json={"replace": True, "rows": [watch_row()]}).status_code == 401
     assert client.post("/api/admin/watch", json={"replace": True, "rows": [watch_row()]}, headers=auth).json() == {"saved": 1}
-    client.post("/api/admin/watch", json={"rows": [watch_row(symbol="SOL1", name="A Sol", chain="solana",
+    client.post("/api/admin/watch", json={"rows": [watch_row(symbol="SOL1", name="Sol Coin", chain="solana",
                 token_address=MINT, controller_address=AUTH, top10_pct=42.5)]}, headers=auth)
     items = client.get("/api/watch").json()["items"]
-    assert [i["symbol"] for i in items] == ["SOL1", "AAA"]
-    assert items[1]["can_mint"] is True and items[1]["can_pause"] is False and items[0]["top10_pct"] == 42.5
+    assert [i["symbol"] for i in items] == ["AAA", "SOL1"]
+    assert items[0]["can_mint"] is True and items[0]["can_pause"] is False and items[1]["top10_pct"] == 42.5
     client.post("/api/admin/watch", json={"replace": True, "rows": [watch_row()]}, headers=auth)
     assert client.get("/api/watch").json()["total"] == 1
 
