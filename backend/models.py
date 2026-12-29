@@ -306,6 +306,61 @@ class SupplyRow(_Strict):
         return self
 
 
+class WatchRow(_Strict):
+    symbol: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=120)
+    chain: str = Field(min_length=2, max_length=32)
+    token_address: str
+    can_mint: bool
+    can_pause: bool
+    can_block: bool
+    upgradeable: bool
+    controller: Literal["none", "wallet", "contract", "unknown"]
+    controller_address: str = Field(default="", max_length=64)
+    top10_pct: float | None = None
+    link: str = Field(default="", max_length=2000)
+    checked_on: str
+
+    @field_validator("symbol", "name")
+    @classmethod
+    def _plain(cls, v: str) -> str:
+        if any(ord(ch) < 32 for ch in v) or "<" in v or ">" in v:
+            raise ValueError("plain text only")
+        return v
+
+    @field_validator("link")
+    @classmethod
+    def _link(cls, v: str) -> str:
+        return validate_https_url(v) if v else ""
+
+    @field_validator("top10_pct")
+    @classmethod
+    def _pct(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or not 0 <= v <= 100):
+            raise ValueError("share must be 0 to 100")
+        return v
+
+    @field_validator("checked_on")
+    @classmethod
+    def _date(cls, v: str) -> str:
+        return validate_iso_date(v)
+
+    @model_validator(mode="after")
+    def _addresses(self) -> "WatchRow":
+        if not CHAIN_RE.match(self.chain) or not address_fits_chain(self.token_address, self.chain):
+            raise ValueError("token_address doesn't fit the chain")
+        if self.controller_address and not (
+            address_fits_chain(self.controller_address, self.chain) or ADDRESS_RE.match(self.controller_address)
+        ):
+            raise ValueError("controller_address doesn't fit the chain")
+        return self
+
+
+class WatchUpload(_Strict):
+    replace: bool = False
+    rows: list[WatchRow] = Field(max_length=50)
+
+
 class SupplyUpload(_Strict):
     replace: bool = False
     rows: list[SupplyRow] = Field(max_length=50)

@@ -76,6 +76,7 @@ export function parseRoute(hash) {
   if (path === "/method") return { name: "method" };
   if (path === "/corrections") return { name: "corrections" };
   if (path === "/supply") return { name: "supply" };
+  if (path === "/watch") return { name: "watch" };
   const c = path.match(/^\/correct\/([^/?#]+)$/);
   if (c) {
     let slug;
@@ -164,4 +165,41 @@ export function claimText(c) {
   const what = c.metric_label.replace(/ as listed$/, "").toLowerCase();
   const prefix = c.claim_bound === "at_most" ? "at most " : "";
   return `Listed ${what}: ${prefix}${withCompact(c.claimed_value, c.metric_unit)}`;
+}
+
+// Token watch: plain labels for what a token's contract can do. None of them says a power will be used.
+export const WATCH_FILTERS = Object.freeze({
+  all: { label: "All tokens", test: () => true },
+  can_mint: { label: "Can create new tokens", test: (r) => r?.can_mint === true },
+  can_pause: { label: "Can pause transfers", test: (r) => r?.can_pause === true },
+  can_block: { label: "Can block or freeze holders", test: (r) => r?.can_block === true },
+  upgradeable: { label: "Code can be changed", test: (r) => r?.upgradeable === true },
+  wallet: { label: "Controlled by one wallet", test: (r) => r?.controller === "wallet" },
+  none: { label: "No powers found", test: (r) => watchFlags(r).length === 0 },
+});
+
+const CONTROLLER_LABELS = Object.freeze({
+  none: "No owner",
+  wallet: "Controlled by one wallet",
+  contract: "Controlled by a contract (often a multisig)",
+  unknown: "Owner not shown in the contract",
+});
+
+export function controllerLabel(value) {
+  return CONTROLLER_LABELS[value] ?? CONTROLLER_LABELS.unknown;
+}
+
+export function watchFlags(r) {
+  const solana = r?.chain === "solana";
+  const out = [];
+  if (r?.can_mint === true) out.push(solana ? "Mint authority set" : "Can create new tokens");
+  if (r?.can_pause === true) out.push("Can pause transfers");
+  if (r?.can_block === true) out.push(solana ? "Freeze authority set" : "Can block addresses");
+  if (r?.upgradeable === true) out.push("Code can be changed");
+  return out;
+}
+
+export function filterWatch(items, query, flag) {
+  const f = Object.hasOwn(WATCH_FILTERS, flag) ? WATCH_FILTERS[flag] : WATCH_FILTERS.all;
+  return filterSupply(items, query).filter((r) => f.test(r));
 }

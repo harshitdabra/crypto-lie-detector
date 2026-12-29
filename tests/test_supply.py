@@ -46,6 +46,12 @@ def make_rpc(supplies, symbols=None):
     symbols = symbols or {TOKEN: "EXM", OTHER: "STD"}
 
     def rpc(url, payload, timeout):
+        if payload["method"] == "eth_getCode":
+            return {"result": "0x60806340c10f1900"}  # a mint function
+        if payload["method"] == "eth_getStorageAt":
+            return {"result": "0x" + "0" * 64}
+        if payload["method"] != "eth_call":
+            return {"error": {}}
         call = payload["params"][0]
         to, data = call["to"], call["data"]
         if data.startswith(evm.SEL_SYMBOL):
@@ -168,6 +174,8 @@ def test_daily_run_finds_gap_and_publishes_after_second_reading(client, auth, tm
     assert first.errors == [] and first.supply_checked == 3 and first.supply_gaps == 1
     assert first.held == 1 and first.auto_published == 0  # gaps wait for a second reading
     assert client.get("/api/claims").json()["items"] == []
+    watch = client.get("/api/watch").json()["items"]
+    assert first.watched == len(watch) >= 2 and all(w["can_mint"] for w in watch)
 
     monkeypatch.setattr(repo_module, "now_iso", lambda: "2026-12-29T06:00:00+00:00")
     second = run(now=now + timedelta(days=1), **common)

@@ -81,6 +81,24 @@ CREATE TABLE IF NOT EXISTS supply_checks (
     checked_on      TEXT NOT NULL
 );
 
+-- Token watch: what each token contract can do, read from the chain. Replaced by every daily run.
+CREATE TABLE IF NOT EXISTS token_watch (
+    id                 BIGSERIAL PRIMARY KEY,
+    symbol             TEXT NOT NULL,
+    name               TEXT NOT NULL,
+    chain              TEXT NOT NULL,
+    token_address      TEXT NOT NULL,
+    can_mint           BOOLEAN NOT NULL DEFAULT FALSE,
+    can_pause          BOOLEAN NOT NULL DEFAULT FALSE,
+    can_block          BOOLEAN NOT NULL DEFAULT FALSE,
+    upgradeable        BOOLEAN NOT NULL DEFAULT FALSE,
+    controller         TEXT NOT NULL DEFAULT 'unknown' CHECK (controller IN ('none', 'wallet', 'contract', 'unknown')),
+    controller_address TEXT NOT NULL DEFAULT '',
+    top10_pct          DOUBLE PRECISION,
+    link               TEXT NOT NULL DEFAULT '',
+    checked_on         TEXT NOT NULL
+);
+
 -- Correction, reply and takedown requests sent from the public site.
 -- Never shown publicly. The email is only used to answer the request.
 CREATE TABLE IF NOT EXISTS correction_requests (

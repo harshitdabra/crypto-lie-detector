@@ -42,6 +42,8 @@ Free public endpoints for Ethereum, BNB Chain, Base, Arbitrum, Polygon, Optimism
 
 Tokens whose contract matches both listings go on the public verified-supply board (`#/supply`), refreshed every day with links to both listings and the contract.
 
+Each single-chain token from that check is also read for what its contract can do (`backend/finder/powers.py`), using only free public endpoints and no keys: on EVM chains the deployed code (and the code behind an upgradeable proxy) is checked for functions that create new tokens, pause transfers or block addresses, and `owner()` shows whether no one, one wallet or another contract controls it; on Solana the mint and freeze authority and the top 10 accounts' share of supply are read. The results go on the Token watch page (`#/watch`) with no verdict, since a power in the code says nothing about whether it will be used.
+
 Everything else stays private, with the reason shown on `/admin.html`. Reviewing it there is optional.
 
 Anyone can use the form on a result's page. A correction or takedown request hides the page straight away until you look at it on `/admin.html`. Set `AUTO_PUBLISH=0` on the site to stop automatic publishing at any time.

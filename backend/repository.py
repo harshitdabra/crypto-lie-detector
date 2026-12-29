@@ -523,6 +523,31 @@ class ClaimRepository:
                     r[col] = []
         return rows
 
+    # -- token watch ---------------------------------------------------------------
+    WATCH_COLUMNS = ("symbol", "name", "chain", "token_address", "can_mint", "can_pause", "can_block",
+                     "upgradeable", "controller", "controller_address", "top10_pct", "link", "checked_on")
+
+    def save_watch(self, rows: list[dict[str, Any]], replace: bool) -> int:
+        cols = self.WATCH_COLUMNS
+        sql = (f"INSERT INTO token_watch ({', '.join(cols)}) "  # column names come from the fixed list above
+               f"VALUES ({', '.join(':' + c for c in cols)})")
+        with self.db.transaction() as conn:
+            if replace:
+                self.db.run(conn, "DELETE FROM token_watch")
+            for r in rows:
+                self.db.run(conn, sql, {c: r.get(c) for c in cols})
+        return len(rows)
+
+    def list_watch(self) -> list[dict[str, Any]]:
+        rows = self.db.fetch_all(
+            "SELECT symbol, name, chain, token_address, can_mint, can_pause, can_block, upgradeable, controller, "
+            "controller_address, top10_pct, link, checked_on FROM token_watch ORDER BY name, chain LIMIT 3000"
+        )
+        for r in rows:
+            for col in ("can_mint", "can_pause", "can_block", "upgradeable"):
+                r[col] = bool(r[col])
+        return rows
+
     def delete_draft(self, claim_id: int) -> None:
         claim = self.get(claim_id)
         if claim["approved"]:

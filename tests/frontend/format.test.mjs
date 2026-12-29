@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   VERDICT_LABELS,
   filterSupply,
+  filterWatch,
+  watchFlags,
+  controllerLabel,
   formatCompact,
   paginate,
   sortSupply,
@@ -61,6 +64,7 @@ test("routes", () => {
   assert.deepEqual(parseRoute("#/other"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/corrections"), { name: "corrections" });
   assert.deepEqual(parseRoute("#/supply"), { name: "supply" });
+  assert.deepEqual(parseRoute("#/watch"), { name: "watch" });
   assert.deepEqual(parseRoute("#/correct/demo-alpha"), { name: "correct", slug: "demo-alpha" });
   assert.deepEqual(parseRoute("#/correct/%3Cx%3E"), { name: "not_found" });
   assert.deepEqual(parseRoute("#/correct/%E0%A4%A"), { name: "not_found" });
@@ -103,4 +107,17 @@ test("supply helpers", () => {
   const p = paginate(Array.from({ length: 45 }, (_, i) => i), 9, 20);
   assert.deepEqual([p.page, p.pages, p.items.length, p.total], [3, 3, 5, 45]);
   assert.deepEqual(paginate([], 1, 20), { items: [], page: 1, pages: 1, total: 0 });
+});
+
+test("token watch labels and filters", () => {
+  assert.deepEqual(watchFlags({ chain: "ethereum", can_mint: true, can_pause: true, can_block: true, upgradeable: true }),
+    ["Can create new tokens", "Can pause transfers", "Can block addresses", "Code can be changed"]);
+  assert.deepEqual(watchFlags({ chain: "solana", can_mint: true, can_block: true }), ["Mint authority set", "Freeze authority set"]);
+  assert.deepEqual(watchFlags({}), []);
+  assert.equal(controllerLabel("wallet"), "Controlled by one wallet");
+  assert.equal(controllerLabel("weird"), "Owner not shown in the contract");
+  const items = [{ name: "A", symbol: "A", chain: "x", can_mint: true }, { name: "B", symbol: "B", chain: "x" }];
+  assert.deepEqual(filterWatch(items, "", "can_mint").map((r) => r.name), ["A"]);
+  assert.deepEqual(filterWatch(items, "", "none").map((r) => r.name), ["B"]);
+  assert.deepEqual(filterWatch(items, "b", "bogus").map((r) => r.name), ["B"]);
 });

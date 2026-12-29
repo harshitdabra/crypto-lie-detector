@@ -29,7 +29,9 @@ from ..measure.dispatch import NotMeasurable, Readers, measure
 from ..measure.evm import MeasureError
 from ..models import ClaimCreate
 from ..net import FetchError, get_json
-from . import autolist, supply
+from concurrent.futures import ThreadPoolExecutor
+
+from . import autolist, powers, supply
 from .extract import extract
 from .feeds import fetch_recent
 from .pipeline import build
@@ -94,6 +96,8 @@ class RunReport:
     supply_checked: int = 0
     supply_gaps: int = 0
     supply_verified: int = 0
+    watched: int = 0
+    watch_failed: int = 0
     findings: list = field(default_factory=list)
     items: int = 0
     candidates: int = 0
@@ -116,6 +120,8 @@ class RunReport:
             f"supply figures compared with the token contract: {self.supply_checked}",
             f"supply gaps found: {self.supply_gaps}",
             f"tokens on the verified-supply board: {self.supply_verified}",
+            f"tokens on the token watch: {self.watched}",
+            f"token watch reads that failed: {self.watch_failed}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -232,8 +238,12 @@ def run(
             report.supply_checked = len(findings)
             rows = supply.board_rows(findings, today)
             report.supply_verified = len(rows)
+            watch = watch_rows(findings, settings, readers, today, report,
+                               workers=int(os.environ.get("SUPPLY_WORKERS", "8") or 1))
+            report.watched = len(watch)
             if api is not None:
                 upload_board(api, rows, report)
+                upload_board(api, watch, report, path="/api/admin/watch")
             report.supply_gaps = len(payloads)
             report.findings = findings
             for reason, n in skipped.items():
@@ -309,12 +319,41 @@ def store(payload: dict[str, Any], api: AdminApi | None, known: set[str], report
         report.errors.append(f"saving a claim answered {status}")
 
 
-def upload_board(api: AdminApi, rows: list[dict[str, Any]], report: RunReport, chunk: int = 40) -> None:
-    """Replace the verified-supply board with today's rows, in small pieces to stay under the size limit."""
+def upload_board(api: AdminApi, rows: list[dict[str, Any]], report: RunReport, chunk: int = 40,
+                 path: str = "/api/admin/supply") -> None:
+    """Replace a board with today's rows, in small pieces to stay under the size limit."""
     if not rows:
         return
     for i in range(0, len(rows), chunk):
-        status, _ = api.call("POST", "/api/admin/supply", {"replace": i == 0, "rows": rows[i:i + chunk]})
+        status, _ = api.call("POST", path, {"replace": i == 0, "rows": rows[i:i + chunk]})
         if status != 200:
-            report.errors.append(f"saving the supply board answered {status}")
+            report.errors.append(f"saving {path.rsplit('/', 1)[-1]} answered {status}")
             return
+
+
+def watch_rows(findings: list, settings: Settings, readers: Readers, today: date, report: RunReport,
+               workers: int = 1) -> list[dict[str, Any]]:
+    """Token watch rows for every single-chain token the supply check confirmed on-chain today."""
+    tokens: dict[tuple[str, str], Any] = {}
+    for f in findings:
+        if f.chain != "multi-chain" and f.token and (f.chain, f.token) not in tokens:
+            tokens[(f.chain, f.token)] = f
+
+    def one(item):
+        (chain, token), f = item
+        try:
+            p = powers.read_powers(settings, readers, chain, token)
+        except Exception:  # one token failing must not stop the run
+            return None
+        link = next((c.get("link") for c in f.contracts if c.get("link")), "") or ""
+        return {"symbol": f.symbol[:20], "name": f.name[:120], "chain": chain, "token_address": token,
+                **p.as_dict(), "link": link, "checked_on": today.isoformat()}
+
+    items = sorted(tokens.items())
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(one, items))
+    else:
+        results = [one(i) for i in items]
+    report.watch_failed = sum(1 for r in results if r is None)
+    return [r for r in results if r is not None]

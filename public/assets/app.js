@@ -9,6 +9,10 @@ import {
   withCompact,
   SUPPLY_STATUS,
   filterSupply,
+  WATCH_FILTERS,
+  controllerLabel,
+  filterWatch,
+  watchFlags,
   formatCompact,
   paginate,
   sortSupply,
@@ -190,6 +194,7 @@ async function renderMethod() {
         el("li", {}, "A figure about a crypto project is taken word for word from a public source, with a link to it."),
         el("li", {}, "The same number is read on-chain, using the fairest reading of the claim. Words like \"over\" or \"capped at\" are read as a floor or a ceiling."),
         el("li", {}, "Every day, the maximum and total supply that two public market-data listings show for the top coins is also compared with the supply in the token contract. A figure is only used when both listings agree."),
+        el("li", {}, "Every day, the contract of each checked token is also read to see what it can do (create new tokens, pause transfers, block holders, have its code changed) and who controls it. This is shown on the Token watch page, without any verdict."),
         el("li", {}, "The two numbers are compared and the gap is shown, with the method, the time of the reading, and links to the claim and the on-chain record."),
       ),
       el("h2", {}, "What gets published"),
@@ -314,6 +319,91 @@ async function renderSupply() {
   if (all.length) update();
 }
 
+function watchCard(r) {
+  const flags = watchFlags(r);
+  const top10 = typeof r.top10_pct === "number" ? `${r.top10_pct.toFixed(1)}%` : null;
+  return el("li", { class: "supply-card" },
+    el("details", {},
+      el("summary", {},
+        el("span", { class: "supply-name" },
+          el("strong", {}, r.name),
+          el("span", { class: "muted" }, ` ${r.symbol}`),
+          el("span", { class: "chip" }, r.chain)),
+        el("span", { class: "flags" },
+          flags.length
+            ? flags.map((f) => el("span", { class: "badge verdict-partly-matches" }, f))
+            : [el("span", { class: "badge verdict-cannot-verify" }, "No powers found")])),
+      el("dl", { class: "facts supply-facts" },
+        row("Can create new tokens", r.can_mint ? "Yes" : "No"),
+        r.chain === "solana" ? null : row("Can pause transfers", r.can_pause ? "Yes" : "No"),
+        row(r.chain === "solana" ? "Can freeze holders" : "Can block addresses", r.can_block ? "Yes" : "No"),
+        r.chain === "solana" ? null : row("Code can be changed", r.upgradeable ? "Yes" : "No"),
+        row("Who controls it", controllerLabel(r.controller)),
+        r.controller_address ? row("Controller address", el("code", {}, r.controller_address)) : null,
+        top10 ? row("Top 10 accounts hold", top10) : null,
+        row("Contract", el("code", {}, r.token_address)),
+        r.link ? row("Proof", externalLink(r.link, `View contract on ${siteName(r.link)}`)) : null,
+        row("Checked on", formatDate(r.checked_on)),
+      ),
+    ),
+  );
+}
+
+async function renderWatch() {
+  const data = await getJson("/api/watch");
+  const all = Array.isArray(data?.items) ? data.items : [];
+  const state = { q: "", flag: "all", page: 1 };
+  const list = el("ul", { class: "supply-list" });
+  const pager = el("nav", { class: "pager", "aria-label": "Pages" });
+  const count = el("p", { class: "muted small", "aria-live": "polite" });
+  const search = el("input", { type: "search", class: "search", placeholder: "Search name, symbol or chain", "aria-label": "Search tokens" });
+  const filter = el("select", { "aria-label": "Show" },
+    Object.entries(WATCH_FILTERS).map(([key, f]) => el("option", { value: key }, f.label)));
+
+  function update() {
+    const shown = filterWatch(all, state.q, state.flag);
+    const p = paginate(shown, state.page, SUPPLY_PER_PAGE);
+    state.page = p.page;
+    list.replaceChildren(...(p.items.length
+      ? p.items.map(watchCard)
+      : [el("li", { class: "muted" }, "No token matches.")]));
+    const from = p.total ? (p.page - 1) * SUPPLY_PER_PAGE + 1 : 0;
+    const to = Math.min(p.page * SUPPLY_PER_PAGE, p.total);
+    count.replaceChildren(document.createTextNode(`Showing ${from} to ${to} of ${p.total} tokens`));
+    const go = (n) => { state.page = n; update(); };
+    const prev = el("button", { type: "button", onclick: () => go(p.page - 1) }, "Previous");
+    const next = el("button", { type: "button", onclick: () => go(p.page + 1) }, "Next");
+    if (p.page <= 1) prev.setAttribute("disabled", "disabled");
+    if (p.page >= p.pages) next.setAttribute("disabled", "disabled");
+    pager.replaceChildren(prev, el("span", { class: "muted small" }, `Page ${p.page} of ${p.pages}`), next);
+  }
+  search.addEventListener("input", () => { state.q = search.value; state.page = 1; update(); });
+  filter.addEventListener("change", () => { state.flag = filter.value; state.page = 1; update(); });
+
+  const n = (key) => all.filter(WATCH_FILTERS[key].test).length;
+  const stat = (value, label) => el("div", { class: "stat" }, el("strong", {}, String(value)), el("span", { class: "muted small" }, label));
+  show(
+    el("section", {},
+      el("h1", {}, "Token watch"),
+      el("p", {}, "Every day, the contract of each checked token is read straight from its chain to see what it can do: create new tokens, pause transfers, block holders, or have its code changed, and who holds that control."),
+      all.length
+        ? el("div", { class: "stats" },
+            stat(all.length, "tokens read"),
+            stat(n("can_mint"), "can create new tokens"),
+            stat(n("wallet"), "controlled by one wallet"),
+            stat(formatDate(all[0].checked_on), "last checked"))
+        : el("p", { class: "muted" }, "The first daily read hasn't finished yet."),
+      all.length ? el("div", { class: "toolbar" }, search, filter) : null,
+      all.length ? count : null,
+      all.length ? list : null,
+      all.length ? pager : null,
+      el("p", { class: "muted small" }, "A power in the code says what the contract can do, not whether it will be used. Many large tokens keep these powers on purpose, for example for stablecoin rules or security, and are often run by a multisig. Tap a token for the details and a link to its contract."),
+      disclaimer(),
+    ),
+  );
+  if (all.length) update();
+}
+
 function renderCorrections() {
   show(
     el("section", { class: "method" },
@@ -411,6 +501,7 @@ async function route() {
     else if (r.name === "method") await renderMethod();
     else if (r.name === "corrections") renderCorrections();
     else if (r.name === "supply") await renderSupply();
+    else if (r.name === "watch") await renderWatch();
     else if (r.name === "correct") await renderCorrect(r.slug);
     else renderNotFound();
   } catch {

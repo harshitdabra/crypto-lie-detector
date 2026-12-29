@@ -314,3 +314,58 @@ test("a listed-supply result reads plainly, with short figures and named sources
   assert.doesNotMatch(text, /market-data listings|On-chain record|news report|where the claim was made/i);
   assert.doesNotMatch(text, /\b(fake|lie|lied|fraud|scam)\b/i);
 });
+
+function watchItem(i, extra = {}) {
+  return {
+    symbol: `W${i}`, name: `Watch ${String(i).padStart(3, "0")}`, chain: "ethereum",
+    token_address: "0x" + "2".repeat(40), can_mint: i % 2 === 0, can_pause: false, can_block: i % 3 === 0,
+    upgradeable: false, controller: i % 2 === 0 ? "wallet" : "none", controller_address: "",
+    top10_pct: null, link: "https://scan.example/token/x", checked_on: "2026-12-29", ...extra,
+  };
+}
+
+test("token watch: plain labels, filter, contract link, no unsafe links", async () => {
+  const items = Array.from({ length: 30 }, (_, i) => watchItem(i));
+  items.push(watchItem(99, { name: "Sol Coin", chain: "solana", can_mint: true, can_block: true,
+    token_address: "So1anaMint1111111111111111111111111111111111", top10_pct: 41.25, link: "javascript:alert(1)" }));
+  responses = { "/api/watch": [200, { total: items.length, items }] };
+  window.location.hash = "#/watch";
+  await listeners.hashchange();
+  await settle();
+  const text = appRoot.textContent;
+  assert.match(text, /Token watch/);
+  assert.match(text, /Can create new tokens/);
+  assert.match(text, /Controlled by one wallet/);
+  assert.match(text, /not whether it will be used/);
+  assert.match(text, /Showing 1 to 20 of 31 tokens/);
+  const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
+  assert.ok(links.includes("https://scan.example/token/x"));
+  assert.ok(!links.some((h) => h && h.startsWith("javascript:")));
+  assert.match(text, /View contract on scan\.example/);
+
+  const select = appRoot.findAll((n) => n.tagName === "select")[0];
+  select.value = "can_mint";
+  select.listeners.change();
+  assert.match(appRoot.textContent, /of 16 tokens/);
+  select.value = "none";
+  select.listeners.change();
+  assert.match(appRoot.textContent, /No powers found/);
+
+  const search = appRoot.findAll((n) => n.tagName === "input")[0];
+  select.value = "all";
+  select.listeners.change();
+  search.value = "sol coin";
+  search.listeners.input();
+  const solText = appRoot.textContent;
+  assert.match(solText, /Mint authority set/);
+  assert.match(solText, /Freeze authority set/);
+  assert.match(solText, /Top 10 accounts hold41\.3%/);
+});
+
+test("token watch: empty", async () => {
+  responses = { "/api/watch": [200, { total: 0, items: [] }] };
+  window.location.hash = "#/watch";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /hasn't finished yet/);
+});
