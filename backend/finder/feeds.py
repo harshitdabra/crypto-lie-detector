@@ -14,6 +14,7 @@ from ..net import FetchError, GetBytes, get_bytes
 
 MAX_FEED_BYTES = 3_000_000
 MAX_ITEMS_PER_FEED = 60
+MAX_TEXT = 20_000  # full story text when the feed carries it
 _TAG_RE = re.compile(r"<[^>]{0,2000}>")
 _SPACE_RE = re.compile(r"\s+")
 
@@ -22,7 +23,7 @@ _SPACE_RE = re.compile(r"\s+")
 class FeedItem:
     title: str
     link: str
-    text: str           # title and summary as plain text
+    text: str           # title and the longest body the feed gives (full story or summary), as plain text
     published: datetime
 
 
@@ -30,7 +31,7 @@ def clean_text(raw: str | None) -> str:
     if not raw:
         return ""
     text = html.unescape(_TAG_RE.sub(" ", raw))
-    return _SPACE_RE.sub(" ", text).strip()[:5000]
+    return _SPACE_RE.sub(" ", text).strip()[:MAX_TEXT]
 
 
 def _local(tag: str) -> str:
@@ -46,6 +47,17 @@ def _child_text(node: ET.Element, *names: str) -> str:
             if inner.strip():
                 return inner
     return ""
+
+
+def _longest_text(node: ET.Element, *names: str) -> str:
+    """The longest of the named children, so a full story wins over a one-line summary."""
+    best = ""
+    for child in node:
+        if _local(child.tag) in names:
+            text = child.text if child.text and child.text.strip() else "".join(child.itertext())
+            if len(text) > len(best):
+                best = text
+    return best
 
 
 def _atom_link(node: ET.Element) -> str:
@@ -90,7 +102,7 @@ def parse_feed(raw: bytes) -> list[FeedItem]:
         if kind not in ("item", "entry"):
             continue
         title = clean_text(_child_text(node, "title"))
-        summary = clean_text(_child_text(node, "description", "summary", "content", "encoded"))
+        summary = clean_text(_longest_text(node, "description", "summary", "content", "encoded"))
         link = (_child_text(node, "link") if kind == "item" else _atom_link(node)).strip()
         if kind == "item" and not link:
             link = _atom_link(node).strip()
@@ -101,7 +113,7 @@ def parse_feed(raw: bytes) -> list[FeedItem]:
             continue
         if not title or published is None:
             continue
-        items.append(FeedItem(title=title[:300], link=link, text=f"{title}. {summary}"[:5000], published=published))
+        items.append(FeedItem(title=title[:300], link=link, text=f"{title}. {summary}"[:MAX_TEXT], published=published))
         if len(items) >= MAX_ITEMS_PER_FEED:
             break
     return items

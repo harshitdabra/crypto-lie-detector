@@ -131,7 +131,7 @@ def parse_amount(num: str, unit: str | None) -> float | None:
 
 
 def sentences(text: str) -> list[str]:
-    return [s.strip() for s in _SENTENCE_SPLIT.split(text) if s.strip()][:80]
+    return [s.strip() for s in _SENTENCE_SPLIT.split(text) if s.strip()][:400]
 
 
 def _bound(qual: str | None, verb: str | None) -> tuple[str, bool]:

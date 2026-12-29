@@ -116,3 +116,15 @@ def test_feed_defaults(monkeypatch):
     assert feeds[0] == "https://mine.example/rss" and len(feeds) == len(set(feeds)) == len(DEFAULT_CLAIM_FEEDS) + 1
     monkeypatch.setenv("PUBLIC_FEED_DEFAULTS", "0")
     assert claim_feeds([]) == []
+
+
+def test_feed_uses_full_story_text():
+    from backend.finder.feeds import parse_feed
+    raw = (b'<?xml version="1.0"?><rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
+           b'<title>Example Labs update</title><link>https://news.example/a</link>'
+           b'<pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate><description>Short summary.</description>'
+           b'<content:encoded><![CDATA[<p>Example Labs generated $40M in fees over the past 30 days.</p>]]></content:encoded>'
+           b'</item></channel></rss>')
+    (item,) = parse_feed(raw)
+    assert "past 30 days" in item.text and "Short summary" not in item.text
+    assert [c.kind for c in extract(item.text)] == ["fees"]
