@@ -28,7 +28,7 @@ DETAIL_QUERY = ("?localization=false&tickers=false&market_data=false&community_d
                 "&developer_data=false&sparkline=false")
 FEED_PATHS = ("/feed", "/rss.xml", "/blog/rss.xml", "/blog/feed", "/feed.xml", "/news/rss.xml")
 TWO_PART_SUFFIXES = {"co", "com", "org", "net", "gov", "ac", "edu"}
-MAX_PROBES = 10
+MAX_PROBES = 6
 MAX_FORUM_BYTES = 5_000_000
 
 
@@ -84,14 +84,23 @@ def site_from_detail(coin_id: str, data: Any) -> OfficialSite | None:
 
 
 def official_sites(top_ids: list[str], top_urls: list[str], count: int, getter: GetBytes = get_bytes,
-                   pause: float = 0.0) -> list[OfficialSite]:
-    """The official site of each of the top coins, from its listing record."""
+                   pause: float = 0.0, budget_seconds: float = 300.0) -> list[OfficialSite]:
+    """The official site of each of the top coins, from its listing record.
+
+    The free listing refuses for a while when it is busy, so the lookups stop after three refusals in a
+    row or once the time budget is spent, and the run goes on with the sites found so far.
+    """
     out = []
+    misses = 0
+    deadline = time.monotonic() + budget_seconds
     for coin_id in top_ids[:count]:
         base = coin_link(top_urls, coin_id)
-        if not base:
+        if not base or time.monotonic() > deadline:
             break
-        data = _get_with_retry(base + DETAIL_QUERY, 20.0, 2_000_000, getter, pause)
+        data = _get_with_retry(base + DETAIL_QUERY, 15.0, 2_000_000, getter, pause, tries=2)
+        misses = misses + 1 if data is None else 0
+        if misses >= 3:
+            break
         site = site_from_detail(coin_id, data)
         if site:
             out.append(site)
@@ -112,7 +121,7 @@ def _probe_urls(site: OfficialSite) -> list[str]:
     return list(dict.fromkeys(urls))[:MAX_PROBES]
 
 
-def blog_items(site: OfficialSite, getter: GetBytes, timeout: float = 8.0) -> list[FeedItem]:
+def blog_items(site: OfficialSite, getter: GetBytes, timeout: float = 6.0) -> list[FeedItem]:
     """Posts from the first feed found on the project's own domain. Items linking elsewhere are dropped."""
     for url in _probe_urls(site):
         try:
@@ -172,7 +181,7 @@ class OfficialReport:
 
 
 def official_items(sites: list[OfficialSite], max_age_days: int, now: datetime | None = None,
-                   getter: GetBytes = get_bytes, workers: int = 6) -> tuple[list[FeedItem], OfficialReport]:
+                   getter: GetBytes = get_bytes, workers: int = 10) -> tuple[list[FeedItem], OfficialReport]:
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=max_age_days)
     report = OfficialReport(sites=len(sites))

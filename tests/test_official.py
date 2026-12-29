@@ -62,6 +62,18 @@ def test_official_sites_reads_each_listing_record():
     assert seen[0].startswith("https://list.example/api/v3/coins/alpha?localization=false")
 
 
+def test_official_sites_stops_when_refused():
+    calls = []
+
+    def refusing(url, timeout, max_bytes):
+        calls.append(url)
+        raise official.FetchError("busy")
+
+    assert official.official_sites([f"c{i}" for i in range(10)], TOP, 10, refusing) == []
+    assert len(calls) == 6  # three coins, two tries each, then it stops
+    assert official.official_sites(["a"], TOP, 1, refusing, budget_seconds=-1) == []
+
+
 def rss(*items):
     body = "".join(
         f"<item><title>{t}</title><link>{link}</link><pubDate>{d}</pubDate><description>{text}</description></item>"
