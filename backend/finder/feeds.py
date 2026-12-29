@@ -14,7 +14,7 @@ from ..net import FetchError, GetBytes, get_bytes
 
 MAX_FEED_BYTES = 3_000_000
 MAX_ITEMS_PER_FEED = 60
-MAX_TEXT = 20_000  # full story text when the feed carries it
+MAX_TEXT = 20_000
 _TAG_RE = re.compile(r"<[^>]{0,2000}>")
 _SPACE_RE = re.compile(r"\s+")
 
@@ -23,7 +23,7 @@ _SPACE_RE = re.compile(r"\s+")
 class FeedItem:
     title: str
     link: str
-    text: str           # title and the longest body the feed gives (full story or summary), as plain text
+    text: str
     published: datetime
 
 
@@ -163,7 +163,7 @@ def with_story(item: FeedItem, getter: GetBytes = get_bytes, timeout: float = 10
     """The item with its full story text read from its own page, or the item unchanged if that fails."""
     try:
         body = story_text(getter(item.link, timeout, MAX_PAGE_BYTES))
-    except Exception:  # a page that can't be read keeps the feed's own summary
+    except Exception:
         return item
     if len(body) <= len(item.text):
         return item

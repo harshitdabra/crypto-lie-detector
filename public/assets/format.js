@@ -169,7 +169,6 @@ export function claimText(c) {
   return `Listed ${what}: ${prefix}${withCompact(c.claimed_value, c.metric_unit)}`;
 }
 
-// Token watch: plain labels for what a token's contract can do. None of them says a power will be used.
 export const WATCH_LABELS = Object.freeze({
   mint: "Can create new tokens",
   pause: "Can pause transfers",
@@ -179,7 +178,6 @@ export const WATCH_LABELS = Object.freeze({
   clean: "No admin controls found",
 });
 
-// What each label means, shown as a hover hint on the badge and in the key on the page.
 export const WATCH_HELP = Object.freeze({
   [WATCH_LABELS.mint]: "The contract has a function that adds new tokens to the supply.",
   [WATCH_LABELS.pause]: "The contract has a function that can stop all transfers for a while.",
@@ -206,7 +204,6 @@ const CONTROLLER_LABELS = Object.freeze({
   unknown: "No owner listed in the contract. Control may be set by roles instead",
 });
 
-// On Solana a plain account can still be a multisig vault, so it is never called "one wallet" there.
 const SOLANA_CONTROLLER_LABELS = Object.freeze({
   none: "No one. Nobody can create new tokens or freeze holders",
   wallet: "An account, which can be one wallet or a multisig vault",
@@ -233,11 +230,8 @@ export function filterWatch(items, query, flag) {
   return filterSupply(items, query).filter((r) => f.test(r));
 }
 
-// -- Token context --------------------------------------------------------------------
-
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-// "$2.8B", "$0.9123", "$64,250": dollars, short for big numbers.
 export function formatUsd(value) {
   const v = num(value);
   if (v === null) return "Not available";
@@ -260,7 +254,6 @@ export function tokenHref(chain, address) {
   return `#/token/${encodeURIComponent(chain)}/${encodeURIComponent(address)}`;
 }
 
-// How much of the supply is in circulation, against the maximum (or the total when there is no maximum).
 export function supplyPicture(market) {
   const circulating = num(market?.circulating);
   const max = num(market?.max);
@@ -281,7 +274,6 @@ export function supplyPicture(market) {
   };
 }
 
-// One entry per token, joining the supply check and the contract read.
 export function mergeTokens(supplyItems, watchItems) {
   const map = new Map();
   const add = (row, kind) => {
@@ -300,7 +292,6 @@ export function mergeTokens(supplyItems, watchItems) {
 
 const capOf = (t) => num(t?.market?.market_cap) ?? 0;
 
-// Lists for the home page. Each one states a plain fact; none of them is a verdict.
 export function worthALook(tokens, size = 5) {
   const list = Array.isArray(tokens) ? tokens : [];
   const notCirculating = list

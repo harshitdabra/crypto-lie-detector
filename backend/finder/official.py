@@ -1,12 +1,4 @@
-"""Claims from each project's own pages: its blog and its governance forum.
-
-Only trusted, official sources are read. The project's site is the homepage its
-market listing gives. A blog or forum is used only when it sits on that same
-domain (or one of its subdomains), so reposts, mirrors on shared blogging hosts,
-social posts and aggregators are never read. Forum posts count only when the
-forum marks the writer as staff, a moderator or an admin. Every claim keeps the
-link to the exact post it came from.
-"""
+"""Claims from each project's own pages: its blog and its governance forum."""
 
 from __future__ import annotations
 
@@ -85,11 +77,7 @@ def site_from_detail(coin_id: str, data: Any) -> OfficialSite | None:
 
 def official_sites(top_ids: list[str], top_urls: list[str], count: int, getter: GetBytes = get_bytes,
                    pause: float = 0.0, budget_seconds: float = 300.0) -> list[OfficialSite]:
-    """The official site of each of the top coins, from its listing record.
-
-    The free listing refuses for a while when it is busy, so the lookups stop after three refusals in a
-    row or once the time budget is spent, and the run goes on with the sites found so far.
-    """
+    """The official site of each top coin. Stops after three refusals in a row or when time runs out."""
     out = []
     misses = 0
     deadline = time.monotonic() + budget_seconds
@@ -155,7 +143,7 @@ def blog_items(site: OfficialSite, getter: GetBytes, timeout: float = 6.0) -> li
     for url in _probe_urls(site):
         try:
             items = parse_feed(getter(url, timeout, MAX_FEED_BYTES))
-        except Exception:  # not a feed here; try the next address
+        except Exception:
             continue
         mine = [i for i in items if on_domain(i.link, site.domain)]
         if mine:
@@ -168,10 +156,10 @@ def forum_items(site: OfficialSite, getter: GetBytes, timeout: float = 10.0) -> 
     bases = [f"https://{urlsplit(site.forum).hostname}"] if site.forum else [
         f"https://{h}.{site.domain}" for h in FORUM_HOSTS]
     data, base = None, ""
-    for base in bases:  # the forum its listing names, or the usual forum addresses on its own domain
+    for base in bases:
         try:
             data = get_json(f"{base}/posts.json", timeout, MAX_FORUM_BYTES, getter)
-        except Exception:  # no forum here; try the next address
+        except Exception:
             continue
         if isinstance(data, dict) and isinstance(data.get("latest_posts"), list):
             break

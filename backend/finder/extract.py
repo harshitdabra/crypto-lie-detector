@@ -66,9 +66,6 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         r"dropped\s+to|is)\s*)" + _QUAL + _NUM)),
 ]
 
-# Fees, revenue and trading volume over a stated window ("monthly revenue of $2M",
-# "$40M in fees over the past 30 days"). A figure with no window is not checked,
-# because the same words can mean a day, a month or all time.
 _PERIOD = (
     r"(?P<period>(?i:daily|weekly|monthly|24[- ]hours?|7[- ]days?|30[- ]days?|seven[- ]days?|thirty[- ]days?|"
     r"all[- ]time|cumulative))"
@@ -114,7 +111,7 @@ class Candidate:
     usd: bool
     symbol: str | None
     sentence: str
-    period: str | None = None  # 24h, 7d, 30d or all, for fees, revenue and volume
+    period: str | None = None
 
 
 def parse_amount(num: str, unit: str | None) -> float | None:
@@ -159,7 +156,7 @@ def extract(text: str) -> list[Candidate]:
                 if kind == "flow":
                     period = period_of(groups.get("period")) or period_of(groups.get("period2"))
                     if period is None or not groups.get("usd"):
-                        continue  # no clear window, or not a dollar figure
+                        continue
                     kind_found = groups["what"].lower()
                 else:
                     kind_found = kind

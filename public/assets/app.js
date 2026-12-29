@@ -147,7 +147,7 @@ async function renderList() {
   show(
     el("section", {},
       el("h1", {}, "Today's check"),
-      el("p", {}, "Every morning, the top coins are read straight from their own contracts and compared with what their listings say, and figures from news and project announcements are checked against on-chain data. Here is what the latest run found."),
+      el("p", {}, "Every morning the top coins are read straight from their contracts and compared with their listings. Figures from news and project posts are checked against on-chain data too. Here's what the latest run found."),
       summary?.day
         ? el("div", { class: "stats" },
             has("supply_compared") ? stat(counts.supply_compared, "supply figures compared", "Listed maximum or total supply compared with the token's own contract") : null,
@@ -162,7 +162,7 @@ async function renderList() {
         ? el("ul", { class: "cards" }, items.map(claimCard))
         : el("p", { class: "muted" }, "No gaps published yet. A result goes public only when it is clear-cut and a second reading on a later day agrees."),
       section("Most supply still to come",
-        "Large tokens with the biggest share of supply not circulating yet. That supply can reach the market later through unlocks or emissions, which dilutes current holders.",
+        "Large tokens with the biggest share of supply not circulating yet. That supply can reach the market later through unlocks or new emissions.",
         look.notCirculating.map(({ t, p }) => tokenLine(t, remainingText(p)))),
       section("Can create new tokens, controlled by one wallet",
         "The contract has a function that adds new tokens, and a single key controls it. This shows what the code allows, not that it will be used.",
@@ -298,7 +298,6 @@ function amount(value, unit) {
   return el("span", { title: `${formatNumber(value)}${unit}` }, formatCompact(value));
 }
 
-// "Rank #40, market cap $2.8B, 31% of max supply circulating" for the card details.
 function marketRow(market) {
   if (!market || typeof market.market_cap !== "number") return null;
   const p = supplyPicture(market);

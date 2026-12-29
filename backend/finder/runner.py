@@ -228,7 +228,6 @@ def run(
     items, report.feeds_failed = fetch_recent(feeds, max_age_days, now, readers.http)
     official_count = int(os.environ.get("OFFICIAL_SOURCE_COINS", "60") or 0)
     if official_count > 0 and (top_rows or registry.tvl_protocols):
-        # Each project's own blog and forum, only on the domain its listing gives as its homepage.
         listed_sites = official.official_sites(
             autolist.parse_top(top_rows), pages, official_count, readers.http,
             pause=float(os.environ.get("OFFICIAL_PAUSE_SECONDS", "2.5") or 0),
@@ -241,7 +240,6 @@ def run(
         report.official_forums, report.official_posts = orep.forums, orep.posts
     report.items = len(items)
     if os.environ.get("READ_FULL_STORIES", "1").strip() != "0" and items:
-        # Feeds carry a line or two; the figures are in the story itself, read from its public page.
         with ThreadPoolExecutor(max_workers=4) as pool:
             items = list(pool.map(lambda it: with_story(it, readers.http), items))
         report.stories_read = sum(1 for it in items if len(it.text) > 1500)
@@ -390,7 +388,7 @@ def watch_rows(findings: list, settings: Settings, readers: Readers, today: date
         (chain, token), f = item
         try:
             p = powers.read_powers(settings, readers, chain, token)
-        except Exception:  # one token failing must not stop the run
+        except Exception:
             return None
         link = next((c.get("link") for c in f.contracts if c.get("link")), "") or ""
         return {"symbol": f.symbol[:20], "name": f.name[:120], "chain": chain, "token_address": token,

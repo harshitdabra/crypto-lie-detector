@@ -1,19 +1,4 @@
-"""Token watch: what a token's contract can do, read straight from the chain.
-
-Everything here uses free public endpoints and needs no key:
-
-- EVM chains: the deployed code is read and checked for the standard function
-  signatures that create new tokens, pause transfers or block addresses. If the
-  contract is an upgradeable proxy (the standard storage slots), the code it
-  points to is checked instead. owner() shows who controls the contract: no
-  one, one wallet, or another contract (often a multisig).
-- Solana: the mint account shows whether a mint authority (can create new
-  tokens) or a freeze authority (can freeze accounts) is set, and the largest
-  token accounts give the top 10 holders' share of supply.
-
-A function being present in the code means the contract has that power. It does
-not say whether or when it will be used. The wording on the site says only that.
-"""
+"""Token watch: what a token's contract can do, read straight from the chain."""
 
 from __future__ import annotations
 
@@ -49,9 +34,9 @@ class Powers:
     can_pause: bool = False
     can_block: bool = False
     upgradeable: bool = False
-    controller: str = "unknown"  # none, wallet, contract, unknown
+    controller: str = "unknown"
     controller_address: str = ""
-    top10_pct: float | None = None  # Solana only
+    top10_pct: float | None = None
     notes: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
