@@ -113,6 +113,8 @@ async function renderClaim(slug) {
   if (!c) return renderNotFound();
   const unit = c.metric_unit ? ` ${c.metric_unit}` : "";
   const evidence = Array.isArray(c.evidence_links) ? c.evidence_links : [];
+  // Results from the daily supply check compare a listed figure, not something a project said.
+  const listed = typeof c.metric_label === "string" && c.metric_label.endsWith("as listed");
   show(
     el("article", { class: "claim" },
       el("p", {}, el("a", { href: "#/" }, "Back to all results")),
@@ -122,7 +124,7 @@ async function renderClaim(slug) {
       el("p", { class: "muted small" }, "The figure being checked, as shown in the linked source:"),
       el("blockquote", {}, `"${c.claim_quote}"`),
       el("p", { class: "muted" }, "Published on ", formatDate(c.claim_date), " · ", externalLink(c.source_url, "where the claim was made")),
-      el("p", { class: "muted small" }, "If the source is a news report, the figure may come from the report rather than from the project itself."),
+      listed ? null : el("p", { class: "muted small" }, "If the source is a news report, the figure may come from the report rather than from the project itself."),
       el("h2", {}, "What the data shows"),
       el("p", {}, c.verdict_summary),
       el("dl", { class: "facts" },
@@ -140,8 +142,9 @@ async function renderClaim(slug) {
       el("p", { class: "pre" }, c.method),
       el("h2", {}, "Sources"),
       el("ul", {},
-        el("li", {}, externalLink(c.source_url, "Where the claim was made")),
-        evidence.filter((link) => link !== c.source_url).map((link, i) => el("li", {}, externalLink(link, `On-chain record ${i + 1}`))),
+        el("li", {}, externalLink(c.source_url, listed ? "Listed figure, record 1" : "Where the claim was made")),
+        evidence.filter((link) => link !== c.source_url).map((link, i) => el("li", {},
+          externalLink(link, listed ? (i === 0 ? "Listed figure, record 2" : "View contract") : `On-chain record ${i + 1}`))),
       ),
       el("h2", {}, "Project reply"),
       el("p", { class: "muted" }, REPLY_LABELS[c.reply_status] ?? ""),
@@ -281,7 +284,7 @@ async function renderSupply() {
   show(
     el("section", {},
       el("h1", {}, "Supply check"),
-      el("p", {}, "Every day, the max and total supply listed for the top 1000 coins is compared with the supply in each token's own contract. The tokens below matched."),
+      el("p", {}, "Every day, the max and total supply listed for the top 2000 coins is compared with the supply in each token's own contract. The tokens below matched."),
       all.length
         ? el("div", { class: "stats" },
             el("div", { class: "stat" }, el("strong", {}, String(all.length)), el("span", { class: "muted small" }, "tokens matched")),

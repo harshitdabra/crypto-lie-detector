@@ -292,3 +292,21 @@ test("supply board: token on several chains shows each contract", async () => {
   assert.ok(links.includes("https://bsc.example/address/2"));
   assert.ok(!links.some((h) => h && h.includes("a.example")));
 });
+
+test("a listed-supply result names its proof links plainly", async () => {
+  const listedClaim = {
+    ...claim, project_name: "COTI", metric_label: "Maximum supply as listed",
+    source_url: "https://a.example/coins/coti",
+    evidence_links: ["https://a.example/coins/coti", "https://b.example/tickers/coti", "https://chain.example/address/x"],
+  };
+  responses = { "/api/claims/demo-alpha": [200, listedClaim] };
+  window.location.hash = "#/claim/demo-alpha";
+  await listeners.hashchange();
+  await settle();
+  const text = appRoot.textContent;
+  assert.match(text, /Listed figure, record 1/);
+  assert.match(text, /Listed figure, record 2/);
+  assert.match(text, /View contract/);
+  assert.doesNotMatch(text, /On-chain record|news report|Where the claim was made/);
+  assert.doesNotMatch(text, /\b(fake|lie|lied|fraud|scam)\b/i);
+});

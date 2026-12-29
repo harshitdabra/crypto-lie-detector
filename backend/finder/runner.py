@@ -178,10 +178,10 @@ def run(
     if platforms_url is None:
         platforms_url = next(iter(env_list("COIN_PLATFORMS_URL")), None)
     top_size = int(os.environ.get("AUTO_WATCHLIST_SIZE", "250") or 250)
-    supply_size = int(os.environ.get("SUPPLY_TOP_SIZE", "1000") or 1000)
+    supply_size = int(os.environ.get("SUPPLY_TOP_SIZE", "2000") or 2000)
     pages = supply.expand_pages(top_coin_urls, max(top_size, supply_size))
     top_rows, platforms, auto_failed = autolist.fetch_lists(
-        pages, platforms_url, readers.http, pause=float(os.environ.get("LIST_PAUSE_SECONDS", "3") or 0),
+        pages, platforms_url, readers.http, pause=float(os.environ.get("LIST_PAUSE_SECONDS", "8") or 0),
     )
     auto_projects = (
         autolist.build_projects(autolist.parse_top(top_rows), platforms, top_size) if platforms is not None else []
