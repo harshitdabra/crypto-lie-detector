@@ -327,7 +327,7 @@ function watchItem(i, extra = {}) {
 test("token watch: plain labels, filter, contract link, no unsafe links", async () => {
   const items = Array.from({ length: 30 }, (_, i) => watchItem(i));
   items.push(watchItem(99, { name: "Sol Coin", chain: "solana", can_mint: true, can_block: true,
-    token_address: "So1anaMint1111111111111111111111111111111111", top10_pct: 41.25, link: "javascript:alert(1)" }));
+    token_address: "So1anaMint1111111111111111111111111111111111", top10_pct: 41.25, link: "javascript:alert(1)", controller: "wallet" }));
   responses = { "/api/watch": [200, { total: items.length, items }] };
   window.location.hash = "#/watch";
   await listeners.hashchange();
@@ -335,8 +335,10 @@ test("token watch: plain labels, filter, contract link, no unsafe links", async 
   const text = appRoot.textContent;
   assert.match(text, /Token watch/);
   assert.match(text, /Can create new tokens/);
-  assert.match(text, /Controlled by one wallet/);
+  assert.match(text, /One wallet \(a single key\)/);
+  assert.match(text, /What the labels mean/);
   assert.match(text, /not whether it will be used/);
+  assert.doesNotMatch(text, /No powers found|not shown/);
   assert.match(text, /Showing 1 to 20 of 31 tokens/);
   const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
   assert.ok(links.includes("https://scan.example/token/x"));
@@ -349,7 +351,7 @@ test("token watch: plain labels, filter, contract link, no unsafe links", async 
   assert.match(appRoot.textContent, /of 16 tokens/);
   select.value = "none";
   select.listeners.change();
-  assert.match(appRoot.textContent, /No powers found/);
+  assert.match(appRoot.textContent, /No admin controls found/);
 
   const search = appRoot.findAll((n) => n.tagName === "input")[0];
   select.value = "all";
@@ -357,8 +359,10 @@ test("token watch: plain labels, filter, contract link, no unsafe links", async 
   search.value = "sol coin";
   search.listeners.input();
   const solText = appRoot.textContent;
-  assert.match(solText, /Mint authority set/);
-  assert.match(solText, /Freeze authority set/);
+  assert.match(solText, /Can create new tokens/);
+  assert.match(solText, /Can freeze holders' tokens/);
+  assert.match(solText, /An account, which can be one wallet or a multisig vault/);
+  assert.doesNotMatch(solText, /View contract on $|View contract on Checked/);
   assert.match(solText, /Top 10 accounts hold41\.3%/);
 });
 

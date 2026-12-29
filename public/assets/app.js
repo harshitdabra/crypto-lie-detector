@@ -10,6 +10,8 @@ import {
   SUPPLY_STATUS,
   filterSupply,
   WATCH_FILTERS,
+  WATCH_HELP,
+  WATCH_LABELS,
   controllerLabel,
   filterWatch,
   watchFlags,
@@ -194,7 +196,7 @@ async function renderMethod() {
         el("li", {}, "A figure about a crypto project is taken word for word from a public source, with a link to it."),
         el("li", {}, "The same number is read on-chain, using the fairest reading of the claim. Words like \"over\" or \"capped at\" are read as a floor or a ceiling."),
         el("li", {}, "Every day, the maximum and total supply that two public market-data listings show for the top coins is also compared with the supply in the token contract. A figure is only used when both listings agree."),
-        el("li", {}, "Every day, the contract of each checked token is also read to see what it can do (create new tokens, pause transfers, block holders, have its code changed) and who controls it. This is shown on the Token watch page, without any verdict."),
+        el("li", {}, "Every day, the contract of each checked token is also read to see what it can do (create new tokens, pause transfers, block wallets, change its code) and who controls it. This is shown on the Token watch page, without any verdict."),
         el("li", {}, "The two numbers are compared and the gap is shown, with the method, the time of the reading, and links to the claim and the on-chain record."),
       ),
       el("h2", {}, "What gets published"),
@@ -319,8 +321,17 @@ async function renderSupply() {
   if (all.length) update();
 }
 
+function watchBadge(label, kind) {
+  return el("span", { class: `badge ${kind}`, title: WATCH_HELP[label] ?? "" }, label);
+}
+
+function yesNo(value) {
+  return value ? "Yes" : "No";
+}
+
 function watchCard(r) {
   const flags = watchFlags(r);
+  const solana = r.chain === "solana";
   const top10 = typeof r.top10_pct === "number" ? `${r.top10_pct.toFixed(1)}%` : null;
   return el("li", { class: "supply-card" },
     el("details", {},
@@ -331,21 +342,33 @@ function watchCard(r) {
           el("span", { class: "chip" }, r.chain)),
         el("span", { class: "flags" },
           flags.length
-            ? flags.map((f) => el("span", { class: "badge verdict-partly-matches" }, f))
-            : [el("span", { class: "badge verdict-cannot-verify" }, "No powers found")])),
+            ? flags.map((f) => watchBadge(f, "badge-power"))
+            : [watchBadge(WATCH_LABELS.clean, "badge-clean")])),
       el("dl", { class: "facts supply-facts" },
-        row("Can create new tokens", r.can_mint ? "Yes" : "No"),
-        r.chain === "solana" ? null : row("Can pause transfers", r.can_pause ? "Yes" : "No"),
-        row(r.chain === "solana" ? "Can freeze holders" : "Can block addresses", r.can_block ? "Yes" : "No"),
-        r.chain === "solana" ? null : row("Code can be changed", r.upgradeable ? "Yes" : "No"),
-        row("Who controls it", controllerLabel(r.controller, r.chain)),
+        row(WATCH_LABELS.mint, yesNo(r.can_mint)),
+        solana ? null : row(WATCH_LABELS.pause, yesNo(r.can_pause)),
+        row(solana ? WATCH_LABELS.freeze : WATCH_LABELS.block, yesNo(r.can_block)),
+        solana ? null : row(WATCH_LABELS.upgrade, yesNo(r.upgradeable)),
+        row(solana ? "Who can create or freeze tokens" : "Who controls the contract", controllerLabel(r.controller, r.chain)),
         r.controller_address ? row("Controller address", el("code", {}, r.controller_address)) : null,
         top10 ? row("Top 10 accounts hold", top10) : null,
         row("Contract", el("code", {}, r.token_address)),
-        r.link ? row("Proof", externalLink(r.link, `View contract on ${siteName(r.link)}`)) : null,
+        safeHttpsUrl(r.link) ? row("Proof", externalLink(r.link, `View contract on ${siteName(r.link)}`)) : null,
         row("Checked on", formatDate(r.checked_on)),
       ),
     ),
+  );
+}
+
+function watchKey() {
+  const items = [
+    [WATCH_LABELS.mint, "badge-power"], [WATCH_LABELS.pause, "badge-power"], [WATCH_LABELS.block, "badge-power"],
+    [WATCH_LABELS.freeze, "badge-power"], [WATCH_LABELS.upgrade, "badge-power"], [WATCH_LABELS.clean, "badge-clean"],
+  ];
+  return el("details", { class: "watch-key" },
+    el("summary", {}, "What the labels mean"),
+    el("ul", {}, items.map(([label, kind]) => el("li", {}, watchBadge(label, kind), " ", WATCH_HELP[label]))),
+    el("p", { class: "muted small" }, "Who controls the contract: \"one wallet\" means a single key can use these controls. \"Another contract\" is often a multisig, where several people must sign. \"No owner\" means control was given up."),
   );
 }
 
@@ -385,7 +408,8 @@ async function renderWatch() {
   show(
     el("section", {},
       el("h1", {}, "Token watch"),
-      el("p", {}, "Every day, the contract of each checked token is read straight from its chain to see what it can do: create new tokens, pause transfers, block holders, or have its code changed, and who holds that control."),
+      el("p", {}, "Every day, each token's contract is read straight from its chain to see which admin controls it has: creating new tokens, pausing transfers, blocking wallets or changing its code, and who holds those controls."),
+      watchKey(),
       all.length
         ? el("div", { class: "stats" },
             stat(all.length, "tokens read"),
@@ -397,7 +421,7 @@ async function renderWatch() {
       all.length ? count : null,
       all.length ? list : null,
       all.length ? pager : null,
-      el("p", { class: "muted small" }, "A power in the code says what the contract can do, not whether it will be used. Many large tokens keep these powers on purpose, for example for stablecoin rules or security, and are often run by a multisig. Tap a token for the details and a link to its contract."),
+      el("p", { class: "muted small" }, "A control in the code shows what the contract can do, not whether it will be used. Many large tokens keep these controls on purpose, for example for stablecoin rules or security, and many are run by a multisig. Tap a token for the details and a link to its contract."),
       disclaimer(),
     ),
   );

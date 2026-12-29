@@ -6,6 +6,8 @@ import {
   filterWatch,
   watchFlags,
   controllerLabel,
+  WATCH_HELP,
+  WATCH_LABELS,
   formatCompact,
   paginate,
   sortSupply,
@@ -111,15 +113,19 @@ test("supply helpers", () => {
 
 test("token watch labels and filters", () => {
   assert.deepEqual(watchFlags({ chain: "ethereum", can_mint: true, can_pause: true, can_block: true, upgradeable: true }),
-    ["Can create new tokens", "Can pause transfers", "Can block addresses", "Code can be changed"]);
-  assert.deepEqual(watchFlags({ chain: "solana", can_mint: true, can_block: true }), ["Mint authority set", "Freeze authority set"]);
+    ["Can create new tokens", "Can pause transfers", "Can block wallets", "Code can be changed"]);
+  assert.deepEqual(watchFlags({ chain: "solana", can_mint: true, can_block: true }), ["Can create new tokens", "Can freeze holders' tokens"]);
   assert.deepEqual(watchFlags({}), []);
-  assert.equal(controllerLabel("wallet"), "Controlled by one wallet");
-  assert.equal(controllerLabel("weird"), "Owner not shown in the contract");
-  assert.equal(controllerLabel("wallet", "solana"), "Authority held by an account");
+  assert.equal(controllerLabel("wallet"), "One wallet (a single key)");
+  assert.match(controllerLabel("weird"), /^No owner listed in the contract/);
+  assert.match(controllerLabel("wallet", "solana"), /one wallet or a multisig vault/);
   assert.deepEqual(filterWatch([{ name: "S", chain: "solana", controller: "wallet" }], "", "wallet"), []);
   const items = [{ name: "A", symbol: "A", chain: "x", can_mint: true }, { name: "B", symbol: "B", chain: "x" }];
   assert.deepEqual(filterWatch(items, "", "can_mint").map((r) => r.name), ["A"]);
   assert.deepEqual(filterWatch(items, "", "none").map((r) => r.name), ["B"]);
   assert.deepEqual(filterWatch(items, "b", "bogus").map((r) => r.name), ["B"]);
+});
+
+test("every token watch label has a plain explanation", () => {
+  for (const label of Object.values(WATCH_LABELS)) assert.ok(WATCH_HELP[label]?.length > 20, label);
 });

@@ -168,29 +168,48 @@ export function claimText(c) {
 }
 
 // Token watch: plain labels for what a token's contract can do. None of them says a power will be used.
+export const WATCH_LABELS = Object.freeze({
+  mint: "Can create new tokens",
+  pause: "Can pause transfers",
+  block: "Can block wallets",
+  freeze: "Can freeze holders' tokens",
+  upgrade: "Code can be changed",
+  clean: "No admin controls found",
+});
+
+// What each label means, shown as a hover hint on the badge and in the key on the page.
+export const WATCH_HELP = Object.freeze({
+  [WATCH_LABELS.mint]: "The contract has a function that adds new tokens to the supply.",
+  [WATCH_LABELS.pause]: "The contract has a function that can stop all transfers for a while.",
+  [WATCH_LABELS.block]: "The contract has a function that can stop chosen wallets from moving their tokens.",
+  [WATCH_LABELS.freeze]: "A freeze authority is set, so chosen holders' tokens can be frozen.",
+  [WATCH_LABELS.upgrade]: "The contract is a proxy, so the code behind it can be swapped for new code.",
+  [WATCH_LABELS.clean]: "None of the four controls above was found in the contract code.",
+});
+
 export const WATCH_FILTERS = Object.freeze({
   all: { label: "All tokens", test: () => true },
-  can_mint: { label: "Can create new tokens", test: (r) => r?.can_mint === true },
-  can_pause: { label: "Can pause transfers", test: (r) => r?.can_pause === true },
-  can_block: { label: "Can block or freeze holders", test: (r) => r?.can_block === true },
-  upgradeable: { label: "Code can be changed", test: (r) => r?.upgradeable === true },
+  can_mint: { label: WATCH_LABELS.mint, test: (r) => r?.can_mint === true },
+  can_pause: { label: WATCH_LABELS.pause, test: (r) => r?.can_pause === true },
+  can_block: { label: "Can block wallets or freeze tokens", test: (r) => r?.can_block === true },
+  upgradeable: { label: WATCH_LABELS.upgrade, test: (r) => r?.upgradeable === true },
   wallet: { label: "Controlled by one wallet", test: (r) => r?.controller === "wallet" && r?.chain !== "solana" },
-  none: { label: "No powers found", test: (r) => watchFlags(r).length === 0 },
+  none: { label: WATCH_LABELS.clean, test: (r) => watchFlags(r).length === 0 },
 });
 
 const CONTROLLER_LABELS = Object.freeze({
-  none: "No owner",
-  wallet: "Controlled by one wallet",
-  contract: "Controlled by a contract (often a multisig)",
-  unknown: "Owner not shown in the contract",
+  none: "No owner. Control was given up",
+  wallet: "One wallet (a single key)",
+  contract: "Another contract, often a multisig that needs several signers",
+  unknown: "No owner listed in the contract. Control may be set by roles instead",
 });
 
 // On Solana a plain account can still be a multisig vault, so it is never called "one wallet" there.
 const SOLANA_CONTROLLER_LABELS = Object.freeze({
-  none: "No mint or freeze authority",
-  wallet: "Authority held by an account",
-  contract: "Authority held by a program",
-  unknown: "Authority holder not known",
+  none: "No one. Nobody can create new tokens or freeze holders",
+  wallet: "An account, which can be one wallet or a multisig vault",
+  contract: "A program",
+  unknown: "Could not be read",
 });
 
 export function controllerLabel(value, chain) {
@@ -199,12 +218,11 @@ export function controllerLabel(value, chain) {
 }
 
 export function watchFlags(r) {
-  const solana = r?.chain === "solana";
   const out = [];
-  if (r?.can_mint === true) out.push(solana ? "Mint authority set" : "Can create new tokens");
-  if (r?.can_pause === true) out.push("Can pause transfers");
-  if (r?.can_block === true) out.push(solana ? "Freeze authority set" : "Can block addresses");
-  if (r?.upgradeable === true) out.push("Code can be changed");
+  if (r?.can_mint === true) out.push(WATCH_LABELS.mint);
+  if (r?.can_pause === true) out.push(WATCH_LABELS.pause);
+  if (r?.can_block === true) out.push(r?.chain === "solana" ? WATCH_LABELS.freeze : WATCH_LABELS.block);
+  if (r?.upgradeable === true) out.push(WATCH_LABELS.upgrade);
   return out;
 }
 
