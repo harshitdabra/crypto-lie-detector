@@ -116,6 +116,8 @@ test("token watch labels and filters", () => {
   assert.deepEqual(watchFlags({}), []);
   assert.equal(controllerLabel("wallet"), "Controlled by one wallet");
   assert.equal(controllerLabel("weird"), "Owner not shown in the contract");
+  assert.equal(controllerLabel("wallet", "solana"), "Authority held by an account");
+  assert.deepEqual(filterWatch([{ name: "S", chain: "solana", controller: "wallet" }], "", "wallet"), []);
   const items = [{ name: "A", symbol: "A", chain: "x", can_mint: true }, { name: "B", symbol: "B", chain: "x" }];
   assert.deepEqual(filterWatch(items, "", "can_mint").map((r) => r.name), ["A"]);
   assert.deepEqual(filterWatch(items, "", "none").map((r) => r.name), ["B"]);

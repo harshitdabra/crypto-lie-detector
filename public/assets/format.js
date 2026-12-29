@@ -174,7 +174,7 @@ export const WATCH_FILTERS = Object.freeze({
   can_pause: { label: "Can pause transfers", test: (r) => r?.can_pause === true },
   can_block: { label: "Can block or freeze holders", test: (r) => r?.can_block === true },
   upgradeable: { label: "Code can be changed", test: (r) => r?.upgradeable === true },
-  wallet: { label: "Controlled by one wallet", test: (r) => r?.controller === "wallet" },
+  wallet: { label: "Controlled by one wallet", test: (r) => r?.controller === "wallet" && r?.chain !== "solana" },
   none: { label: "No powers found", test: (r) => watchFlags(r).length === 0 },
 });
 
@@ -185,8 +185,17 @@ const CONTROLLER_LABELS = Object.freeze({
   unknown: "Owner not shown in the contract",
 });
 
-export function controllerLabel(value) {
-  return CONTROLLER_LABELS[value] ?? CONTROLLER_LABELS.unknown;
+// On Solana a plain account can still be a multisig vault, so it is never called "one wallet" there.
+const SOLANA_CONTROLLER_LABELS = Object.freeze({
+  none: "No mint or freeze authority",
+  wallet: "Authority held by an account",
+  contract: "Authority held by a program",
+  unknown: "Authority holder not known",
+});
+
+export function controllerLabel(value, chain) {
+  const labels = chain === "solana" ? SOLANA_CONTROLLER_LABELS : CONTROLLER_LABELS;
+  return labels[value] ?? labels.unknown;
 }
 
 export function watchFlags(r) {

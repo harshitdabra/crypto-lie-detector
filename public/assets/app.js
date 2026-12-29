@@ -338,7 +338,7 @@ function watchCard(r) {
         r.chain === "solana" ? null : row("Can pause transfers", r.can_pause ? "Yes" : "No"),
         row(r.chain === "solana" ? "Can freeze holders" : "Can block addresses", r.can_block ? "Yes" : "No"),
         r.chain === "solana" ? null : row("Code can be changed", r.upgradeable ? "Yes" : "No"),
-        row("Who controls it", controllerLabel(r.controller)),
+        row("Who controls it", controllerLabel(r.controller, r.chain)),
         r.controller_address ? row("Controller address", el("code", {}, r.controller_address)) : null,
         top10 ? row("Top 10 accounts hold", top10) : null,
         row("Contract", el("code", {}, r.token_address)),
