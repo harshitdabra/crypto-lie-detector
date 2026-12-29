@@ -144,3 +144,27 @@ def fetch_recent(
             seen.add(item.link)
             out.append(item)
     return out, failed
+
+
+_DROP_RE = re.compile(r"<(script|style|noscript|svg|nav|footer|header|aside|form)\b.*?</\1\s*>", re.I | re.S)
+_PARA_RE = re.compile(r"<p\b[^>]{0,500}>(.*?)</p\s*>", re.I | re.S)
+MAX_PAGE_BYTES = 3_000_000
+
+
+def story_text(raw: bytes) -> str:
+    """The paragraph text of a news story page, as plain text. Menus, scripts and forms are dropped."""
+    page = raw.decode("utf-8", "replace")
+    page = _DROP_RE.sub(" ", page)
+    paras = [clean_text(p) for p in _PARA_RE.findall(page)]
+    return clean_text(" ".join(p for p in paras if len(p) >= 40))
+
+
+def with_story(item: FeedItem, getter: GetBytes = get_bytes, timeout: float = 10.0) -> FeedItem:
+    """The item with its full story text read from its own page, or the item unchanged if that fails."""
+    try:
+        body = story_text(getter(item.link, timeout, MAX_PAGE_BYTES))
+    except Exception:  # a page that can't be read keeps the feed's own summary
+        return item
+    if len(body) <= len(item.text):
+        return item
+    return FeedItem(title=item.title, link=item.link, text=f"{item.title}. {body}"[:MAX_TEXT], published=item.published)

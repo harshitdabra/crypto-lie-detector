@@ -33,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import autolist, powers, supply
 from .extract import extract
-from .feeds import fetch_recent
+from .feeds import fetch_recent, with_story
 from .pipeline import build
 from .registry import Registry, load_token_lists, load_watchlist
 
@@ -97,6 +97,7 @@ class RunReport:
     supply_gaps: int = 0
     supply_verified: int = 0
     watched: int = 0
+    stories_read: int = 0
     watch_failed: int = 0
     findings: list = field(default_factory=list)
     items: int = 0
@@ -121,6 +122,7 @@ class RunReport:
             f"supply gaps found: {self.supply_gaps}",
             f"tokens on the verified-supply board: {self.supply_verified}",
             f"tokens on the token watch: {self.watched}",
+            f"full stories read: {self.stories_read}",
             f"token watch reads that failed: {self.watch_failed}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
@@ -206,6 +208,11 @@ def run(
 
     items, report.feeds_failed = fetch_recent(feeds, max_age_days, now, readers.http)
     report.items = len(items)
+    if os.environ.get("READ_FULL_STORIES", "1").strip() != "0" and items:
+        # Feeds carry a line or two; the figures are in the story itself, read from its public page.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            items = list(pool.map(lambda it: with_story(it, readers.http), items))
+        report.stories_read = sum(1 for it in items if len(it.text) > 1500)
 
     for item in items:
         for cand in extract(item.text):

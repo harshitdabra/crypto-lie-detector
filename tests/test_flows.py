@@ -128,3 +128,18 @@ def test_feed_uses_full_story_text():
     (item,) = parse_feed(raw)
     assert "past 30 days" in item.text and "Short summary" not in item.text
     assert [c.kind for c in extract(item.text)] == ["fees"]
+
+
+def test_story_page_text_is_read(monkeypatch):
+    from datetime import datetime, timezone
+    from backend.finder.feeds import FeedItem, story_text, with_story
+    page = (b"<html><head><script>var fees = '$1B in fees over the past 30 days';</script></head><body>"
+            b"<nav><p>Menu link that is long enough to count as a paragraph here.</p></nav>"
+            b"<p>Example Labs generated $40M in fees over the past 30 days, the team said on Monday.</p>"
+            b"<p>Short.</p><footer><p>Copyright notice that is also quite long for a paragraph.</p></footer></body></html>")
+    text = story_text(page)
+    assert "$40M in fees" in text and "$1B" not in text and "Menu" not in text and "Copyright" not in text
+    item = FeedItem(title="T", link="https://news.example/a", text="T. short", published=datetime.now(timezone.utc))
+    assert "past 30 days" in with_story(item, lambda *a: page).text
+    assert with_story(item, lambda *a: (_ for _ in ()).throw(KeyError("x"))) is item
+    assert with_story(item, lambda *a: b"<p>tiny</p>") is item

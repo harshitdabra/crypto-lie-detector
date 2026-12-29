@@ -115,4 +115,5 @@ def _no_public_endpoints(monkeypatch):
     """Tests never reach real endpoints: the built-in public ones are off unless a test turns them on."""
     monkeypatch.setenv("PUBLIC_RPC_DEFAULTS", "0")
     monkeypatch.setenv("PUBLIC_FEED_DEFAULTS", "0")
+    monkeypatch.setenv("READ_FULL_STORIES", "0")
     monkeypatch.setenv("LIST_PAUSE_SECONDS", "0")
