@@ -194,6 +194,7 @@ async function renderMethod() {
       el("h1", {}, "How it works"),
       el("ol", {},
         el("li", {}, "A figure about a crypto project is taken word for word from a public source, with a link to it."),
+        el("li", {}, "Claims about fees, revenue or trading volume are only checked when they name a time window, such as \"monthly revenue\" or \"in the past 24 hours\". They are compared with a public DeFi data tracker for the same window and are reviewed by hand before they go public."),
         el("li", {}, "The same number is read on-chain, using the fairest reading of the claim. Words like \"over\" or \"capped at\" are read as a floor or a ceiling."),
         el("li", {}, "Every day, the maximum and total supply that two public market-data listings show for the top coins is also compared with the supply in the token contract. A figure is only used when both listings agree."),
         el("li", {}, "Every day, the contract of each checked token is also read to see what it can do (create new tokens, pause transfers, block wallets, change its code) and who controls it. This is shown on the Token watch page, without any verdict."),

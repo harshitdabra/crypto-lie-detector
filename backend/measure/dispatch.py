@@ -7,7 +7,7 @@ from typing import Any
 
 from ..config import Settings
 from ..net import GetBytes, get_bytes
-from . import evm, solana, tron, tvl
+from . import evm, flows, solana, tron, tvl
 from .evm import MeasureError, Transport
 
 NATIVE_DECIMALS = {"tron": 6}  # every other EVM-style chain uses 18
@@ -44,6 +44,11 @@ def measure(claim: dict[str, Any], settings: Settings, readers: Readers | None =
         if base is None:
             raise NotMeasurable("TVL_API_URL is not set")
         return tvl.read_tvl(base, claim["metric_ref"], timeout, readers.http)
+    if metric in flows.METRICS:
+        base = settings.tvl_api_url()
+        if base is None:
+            raise NotMeasurable("TVL_API_URL is not set")
+        return flows.read_flow(base, metric, claim["metric_ref"], max(timeout, 15.0), readers.http)
 
     urls = settings.rpc_urls_for(chain)
     if not urls:

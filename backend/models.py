@@ -22,6 +22,7 @@ METRIC_REF_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,79}$")
 Metric = Literal[
     "manual", "erc20_total_supply", "erc20_balance", "erc20_cap",
     "native_balance", "spl_total_supply", "spl_balance", "tvl_usd",
+    "fees_usd", "revenue_usd", "dex_volume_usd",
 ]
 Bound = Literal["about", "at_least", "at_most"]
 Origin = Literal["manual", "auto"]
@@ -413,6 +414,10 @@ def _check_metric_targets(
         raise ValueError(f"holder_address is needed for {metric}")
     if metric == "tvl_usd" and not metric_ref:
         raise ValueError("metric_ref (the protocol name used by the TVL service) is needed for tvl_usd")
+    if metric in ("fees_usd", "revenue_usd", "dex_volume_usd"):
+        protocol, _, period = (metric_ref or "").rpartition(".")
+        if not protocol or period not in ("24h", "7d", "30d", "all"):
+            raise ValueError("metric_ref must be the protocol name, a dot and 24h, 7d, 30d or all")
     if metric in SOLANA_METRICS and chain is not None and chain != "solana":
         raise ValueError(f"{metric} only works on chain 'solana'")
     if metric.startswith("erc20_") and chain == "solana":

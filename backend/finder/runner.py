@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from ..config import Settings, load_settings
+from ..config import Settings, claim_feeds, load_settings
 from ..measure import tvl as tvl_reader
 from ..autopublish import needs_second_reading
 from ..measure.dispatch import NotMeasurable, Readers, measure
@@ -159,7 +159,7 @@ def run(
     readers = readers or Readers()
     now = now or datetime.now(timezone.utc)
     today: date = now.date()
-    feeds = env_list("CLAIM_FEEDS") if feeds is None else feeds
+    feeds = claim_feeds(env_list("CLAIM_FEEDS")) if feeds is None else feeds
     token_lists = env_list("TOKEN_LIST_URLS") if token_lists is None else token_lists
     watchlist_path = watchlist_path or Path(os.environ.get("WATCHLIST_PATH", "") or ROOT / "data" / "watchlist.json")
     max_age_days = max_age_days or int(os.environ.get("CLAIM_MAX_AGE_DAYS", "3") or 3)

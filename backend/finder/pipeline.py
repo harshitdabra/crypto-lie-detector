@@ -15,6 +15,7 @@ from datetime import date, datetime
 from typing import Any
 
 from ..config import Settings
+from ..measure import flows
 from ..measure.dispatch import NotMeasurable, Readers, measure
 from ..measure.evm import MeasureError
 from ..verdict import deviation_pct
@@ -33,7 +34,11 @@ LABELS = {
     "total_burned": "Tokens burned in total",
     "treasury": "Held in treasury",
     "tvl": "Total value locked",
+    "fees": "Fees",
+    "revenue": "Revenue",
+    "volume": "Trading volume",
 }
+FLOW_WORDS = {"fees": "fees paid by users", "revenue": "revenue kept by the protocol", "volume": "trading volume"}
 LEVELS = {3: "high", 2: "medium", 1: "low"}
 
 
@@ -69,7 +74,7 @@ def confidence(project: Project | None, cand: Candidate, cap_fallback: bool) -> 
         level -= 1
     if project is not None and project.auto and not project.named_in(cand.sentence):
         level -= 1  # an automatic entry matched on ticker alone needs the name too for high confidence
-    if cand.kind in ("treasury", "tvl") or cap_fallback:
+    if cand.kind in ("treasury", "tvl", "fees", "revenue", "volume") or cap_fallback:
         level = min(level, 2)
     if cand.approx:
         level -= 1
@@ -115,8 +120,33 @@ def build(
     bound = cand.bound
     project: Project | None = None
     base: dict[str, Any] = {}
+    label = LABELS[cand.kind]
 
-    if cand.kind == "tvl":
+    if cand.kind in ("fees", "revenue", "volume"):
+        if not cand.usd or cand.period not in flows.FIELDS:
+            return skip("needs a dollar figure and a time window")
+        found = registry.tvl_ref_for(cand.sentence)
+        if found is None:
+            return skip("protocol not clear")
+        ref, name = found
+        base = {"metric": flows.KIND_METRIC[cand.kind], "chain": "multi-chain",
+                "metric_ref": flows.make_ref(ref, cand.period)}
+        try:
+            measured = _read(base, settings, readers)
+        except (NotMeasurable, MeasureError):
+            return skip("could not measure")
+        unit = "USD"
+        window = flows.PERIOD_WORDS[cand.period]
+        label = f"{LABELS[cand.kind]}, {window}"
+        method = (
+            f"Automatic check on {today.isoformat()}: read the protocol's {FLOW_WORDS[cand.kind]} in US dollars "
+            f"for the {window} from a public DeFi data service, counting all chains it runs on. A claim about a "
+            f"month or a week is compared with the latest full window, which can be a few days off the dates the "
+            f"source meant, and trackers can differ in what they count, so treat small gaps with care.{note}"
+        )
+        display = name
+        label_symbol = slugify(name)
+    elif cand.kind == "tvl":
         if not cand.usd:
             return skip("TVL claim without a dollar figure")
         found = registry.tvl_ref_for(cand.sentence)
@@ -249,7 +279,7 @@ def build(
         "source_url": item.link,
         "claim_date": claim_date.isoformat(),
         "metric": base["metric"],
-        "metric_label": LABELS[cand.kind],
+        "metric_label": label,
         "metric_unit": unit[:40],
         "claimed_value": cand.value,
         "claim_bound": bound,

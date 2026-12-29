@@ -28,7 +28,7 @@ Settings are in `.env.example`. Adding and approving claims is done with `script
 
 ## Automatic checks
 
-A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured on-chain (supply, hard caps, total burns, treasury holdings, TVL) and measures them. The site then decides on its own what to publish (`backend/autopublish.py`). A result goes public by itself only if all of this is true:
+A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured (supply, hard caps, total burns, treasury holdings, TVL, and fees, revenue or trading volume over a stated window such as "monthly revenue of $2M") and measures them. A few free news feeds are always read, plus any in `CLAIM_FEEDS`. Fees, revenue and volume come from the same free DeFi data service as TVL (`TVL_API_URL`, no key), and like TVL they wait for review instead of publishing by themselves, because only one tracker reads them. The site then decides on its own what to publish (`backend/autopublish.py`). A result goes public by itself only if all of this is true:
 
 - it is one direct reading from a token contract or wallet (not a sum of wallets, not TVL)
 - confidence is high, which means the project is on the watchlist (filled automatically, or listed by hand), it is named in the claim, and the figure is exact

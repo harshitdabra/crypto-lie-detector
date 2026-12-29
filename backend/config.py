@@ -13,6 +13,23 @@ MIN_ADMIN_TOKEN_LENGTH = 32
 
 # Free public endpoints that need no account or key, two per chain so one can stand in for the other.
 # RPC_URL_<CHAIN> in the environment is tried first. PUBLIC_RPC_DEFAULTS=0 turns these off.
+# Free public news feeds read for claims, added to CLAIM_FEEDS. PUBLIC_FEED_DEFAULTS=0 turns these off.
+DEFAULT_CLAIM_FEEDS = (
+    "https://cointelegraph.com/rss",
+    "https://decrypt.co/feed",
+    "https://www.theblock.co/rss.xml",
+    "https://www.coindesk.com/arc/outboundfeeds/rss/",
+)
+
+
+def claim_feeds(extra: list[str]) -> list[str]:
+    """CLAIM_FEEDS first, then the built-in free feeds, each once."""
+    out = list(dict.fromkeys(extra))
+    if os.environ.get("PUBLIC_FEED_DEFAULTS", "1").strip() != "0":
+        out += [u for u in DEFAULT_CLAIM_FEEDS if u not in out]
+    return out
+
+
 DEFAULT_RPC_URLS = {
     "ethereum": ("https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com"),
     "bsc": ("https://bsc-rpc.publicnode.com", "https://bsc-dataseed.bnbchain.org"),

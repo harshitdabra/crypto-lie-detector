@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-KINDS = ("total_supply", "max_supply", "total_burned", "treasury", "tvl")
+KINDS = ("total_supply", "max_supply", "total_burned", "treasury", "tvl", "fees", "revenue", "volume")
 
 UNIT_MULT = {
     "thousand": 1e3, "k": 1e3,
@@ -66,6 +66,42 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         r"dropped\s+to|is)\s*)" + _QUAL + _NUM)),
 ]
 
+# Fees, revenue and trading volume over a stated window ("monthly revenue of $2M",
+# "$40M in fees over the past 30 days"). A figure with no window is not checked,
+# because the same words can mean a day, a month or all time.
+_PERIOD = (
+    r"(?P<period>(?i:daily|weekly|monthly|24[- ]hours?|7[- ]days?|30[- ]days?|seven[- ]days?|thirty[- ]days?|"
+    r"all[- ]time|cumulative))"
+)
+_WHAT = r"(?:(?i:trading|dex|spot|swap)\s+)?(?P<what>(?i:fees|revenue|volume))"
+_FLOW_VERB = (
+    r"(?P<verb>of|at|hit|hits|reached|reaches|topped|tops|surpassed|surpasses|crossed|crosses|exceeded|"
+    r"exceeds|above|over|stands\s+at|climbed\s+to|rose\s+to|grew\s+to|jumped\s+to|fell\s+to|dropped\s+to|"
+    r"is|was|totaled|totalled|came\s+in\s+at)"
+)
+_WINDOW = (
+    r"(?:\s+(?i:over|in|during|for)\s+the\s+(?i:past|last|previous)\s+"
+    r"(?P<period2>(?i:24\s+hours|day|(?:7|seven)\s+days|week|(?:30|thirty)\s+days|month)))"
+)
+_PATTERNS += [
+    ("flow", re.compile(r"\b" + _PERIOD + r"\s+" + _WHAT + r"\s+(?i:" + _FLOW_VERB + r")\s*" + _QUAL + _NUM)),
+    ("flow", re.compile(_QUAL + _NUM + r"(?i:\s+(?:in|of))\s+(?:" + _PERIOD + r"\s+)?" + _WHAT + r"(?:" + _WINDOW + r")?")),
+]
+
+PERIODS = {
+    "daily": "24h", "24 hour": "24h", "24 hours": "24h", "day": "24h",
+    "weekly": "7d", "7 day": "7d", "7 days": "7d", "seven day": "7d", "seven days": "7d", "week": "7d",
+    "monthly": "30d", "30 day": "30d", "30 days": "30d", "thirty day": "30d", "thirty days": "30d", "month": "30d",
+    "all time": "all", "cumulative": "all",
+}
+
+
+def period_of(text: str | None) -> str | None:
+    if not text:
+        return None
+    return PERIODS.get(" ".join(text.lower().replace("-", " ").split()))
+
+
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9$\"'])")
 
 
@@ -78,6 +114,7 @@ class Candidate:
     usd: bool
     symbol: str | None
     sentence: str
+    period: str | None = None  # 24h, 7d, 30d or all, for fees, revenue and volume
 
 
 def parse_amount(num: str, unit: str | None) -> float | None:
@@ -118,6 +155,14 @@ def extract(text: str) -> list[Candidate]:
         for kind, pattern in _PATTERNS:
             for m in pattern.finditer(sentence):
                 groups = m.groupdict()
+                period = None
+                if kind == "flow":
+                    period = period_of(groups.get("period")) or period_of(groups.get("period2"))
+                    if period is None or not groups.get("usd"):
+                        continue  # no clear window, or not a dollar figure
+                    kind_found = groups["what"].lower()
+                else:
+                    kind_found = kind
                 value = parse_amount(groups["num"], groups.get("unit"))
                 if value is None or value <= 0:
                     continue
@@ -125,12 +170,12 @@ def extract(text: str) -> list[Candidate]:
                 if sym in NOT_TICKERS:
                     sym = None
                 bound, approx = _bound(groups.get("qual"), groups.get("verb"))
-                key = (kind, value, sym)
+                key = (kind_found, value, sym)
                 if key in seen:
                     continue
                 seen.add(key)
                 found.append(Candidate(
-                    kind=kind, value=value, bound=bound, approx=approx,
-                    usd=bool(groups.get("usd")), symbol=sym, sentence=sentence,
+                    kind=kind_found, value=value, bound=bound, approx=approx,
+                    usd=bool(groups.get("usd")), symbol=sym, sentence=sentence, period=period,
                 ))
     return found

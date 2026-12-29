@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS claims (
     metric           TEXT NOT NULL DEFAULT 'manual'
                      CONSTRAINT claims_metric_check CHECK (metric IN (
                          'manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap',
-                         'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd')),
+                         'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd',
+                         'fees_usd', 'revenue_usd', 'dex_volume_usd')),
     metric_ref       TEXT,                          -- extra reference for a metric, for example a protocol name for TVL
     metric_label     TEXT NOT NULL,                 -- plain words, for example "Tokens held in treasury"
     metric_unit      TEXT NOT NULL DEFAULT '',
