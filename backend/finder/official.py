@@ -109,6 +109,35 @@ def official_sites(top_ids: list[str], top_urls: list[str], count: int, getter: 
     return out
 
 
+def sites_from_protocols(protocols: list[dict], count: int) -> list[OfficialSite]:
+    """Official sites of the largest DeFi protocols, from the website each one lists with the DeFi data service."""
+    ranked = sorted((p for p in protocols if p.get("url") and p.get("category") != "CEX"),
+                    key=lambda p: -float(p.get("tvl") or 0))
+    out: list[OfficialSite] = []
+    domains: set[str] = set()
+    for p in ranked:
+        domain = site_root(p["url"])
+        if not domain or domain in SHARED_HOSTS or domain in domains:
+            continue
+        domains.add(domain)
+        out.append(OfficialSite(p.get("slug", ""), domain, p["url"], None, ()))
+        if len(out) >= count:
+            break
+    return out
+
+
+def merge_sites(*groups: list[OfficialSite]) -> list[OfficialSite]:
+    """One entry per domain; the first group wins, since its record can name a forum."""
+    seen: dict[str, OfficialSite] = {}
+    for group in groups:
+        for s in group:
+            seen.setdefault(s.domain, s)
+    return list(seen.values())
+
+
+FORUM_HOSTS = ("gov", "forum", "governance", "research")
+
+
 def _probe_urls(site: OfficialSite) -> list[str]:
     hosts = []
     for url in (site.homepage, *site.announce, f"https://blog.{site.domain}"):
@@ -136,13 +165,18 @@ def blog_items(site: OfficialSite, getter: GetBytes, timeout: float = 6.0) -> li
 
 def forum_items(site: OfficialSite, getter: GetBytes, timeout: float = 10.0) -> list[FeedItem]:
     """New topics opened by the forum's own staff, moderators or admins."""
-    if not site.forum:
-        return []
-    parts = urlsplit(site.forum)
-    base = f"https://{parts.hostname}"
-    try:
-        data = get_json(f"{base}/posts.json", timeout, MAX_FORUM_BYTES, getter)
-    except (FetchError, Exception):
+    bases = [f"https://{urlsplit(site.forum).hostname}"] if site.forum else [
+        f"https://{h}.{site.domain}" for h in FORUM_HOSTS]
+    data, base = None, ""
+    for base in bases:  # the forum its listing names, or the usual forum addresses on its own domain
+        try:
+            data = get_json(f"{base}/posts.json", timeout, MAX_FORUM_BYTES, getter)
+        except Exception:  # no forum here; try the next address
+            continue
+        if isinstance(data, dict) and isinstance(data.get("latest_posts"), list):
+            break
+        data = None
+    if data is None:
         return []
     posts = data.get("latest_posts") if isinstance(data, dict) else None
     out = []

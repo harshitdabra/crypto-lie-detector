@@ -152,3 +152,44 @@ def test_official_items_filters_by_age_and_dedupes():
     items, rep = official.official_items([SITE, SITE], 3, NOW, getter, workers=2)
     assert sorted(i.link for i in items) == ["https://example.com/blog/new", "https://gov.example.com/t/q4-report/42"]
     assert (rep.sites, rep.blogs, rep.forums, rep.posts) == (2, 2, 2, 2)
+
+
+def test_sites_from_protocols_ranked_and_deduped():
+    protocols = [
+        {"slug": "small", "url": "https://small.example", "tvl": 5, "category": "Dexs"},
+        {"slug": "big-v3", "url": "https://app.big.example", "tvl": 900, "category": "Dexs"},
+        {"slug": "big-v2", "url": "https://big.example", "tvl": 800, "category": "Dexs"},
+        {"slug": "exchange", "url": "https://exchange.example", "tvl": 9999, "category": "CEX"},
+        {"slug": "hosted", "url": "https://x.medium.com", "tvl": 700, "category": "Yield"},
+        {"slug": "nourl", "url": "", "tvl": 600},
+    ]
+    sites = official.sites_from_protocols(protocols, 5)
+    assert [s.domain for s in sites] == ["big.example", "small.example"]
+    merged = official.merge_sites([OfficialSite("x", "big.example", "https://big.example", "https://gov.big.example", ())], sites)
+    assert [s.forum for s in merged] == ["https://gov.big.example", None]
+
+
+def test_forum_found_at_usual_address_on_own_domain():
+    site = OfficialSite("ex", "example.com", "https://example.com", None, ())
+    tried = []
+
+    def getter(url, timeout, max_bytes):
+        tried.append(url)
+        if url == "https://forum.example.com/posts.json":
+            return posts(post())
+        if url == "https://gov.example.com/posts.json":
+            return b"<html>not a forum</html>"
+        raise official.FetchError("none")
+
+    items = official.forum_items(site, getter)
+    assert tried[:2] == ["https://gov.example.com/posts.json", "https://forum.example.com/posts.json"]
+    assert [i.link for i in items] == ["https://forum.example.com/t/q4-report/42"]
+
+
+def test_protocol_list_keeps_site_and_size():
+    from backend.measure import tvl
+    data = [{"name": "Big", "slug": "big", "symbol": "BIG", "url": "https://big.example", "tvl": 12.5, "category": "Dexs"},
+            {"name": "Odd", "slug": "odd", "url": "http://odd.example", "tvl": "x"}]
+    out = tvl.list_protocols("https://d.example", getter=lambda *a: json.dumps(data).encode())
+    assert out[0]["url"] == "https://big.example" and out[0]["tvl"] == 12.5 and out[0]["category"] == "Dexs"
+    assert out[1]["url"] == "" and out[1]["tvl"] == 0.0

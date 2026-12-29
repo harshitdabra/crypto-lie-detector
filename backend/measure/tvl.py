@@ -43,5 +43,10 @@ def list_protocols(base: str, timeout: float = 20.0, getter: GetBytes = get_byte
         name, slug = item.get("name"), item.get("slug")
         if isinstance(name, str) and isinstance(slug, str) and REF_RE.match(slug):
             symbol = item.get("symbol") if isinstance(item.get("symbol"), str) else ""
-            out.append({"name": name[:120], "slug": slug, "symbol": symbol[:20]})
+            url = item.get("url") if isinstance(item.get("url"), str) and item["url"].startswith("https://") else ""
+            tvl = item.get("tvl")
+            tvl = float(tvl) if isinstance(tvl, (int, float)) and not isinstance(tvl, bool) and math.isfinite(tvl) else 0.0
+            category = item.get("category") if isinstance(item.get("category"), str) else ""
+            out.append({"name": name[:120], "slug": slug, "symbol": symbol[:20], "url": url[:300], "tvl": tvl,
+                        "category": category[:40]})
     return out

@@ -216,10 +216,13 @@ def run(
 
     items, report.feeds_failed = fetch_recent(feeds, max_age_days, now, readers.http)
     official_count = int(os.environ.get("OFFICIAL_SOURCE_COINS", "60") or 0)
-    if official_count > 0 and top_rows:
+    if official_count > 0 and (top_rows or registry.tvl_protocols):
         # Each project's own blog and forum, only on the domain its listing gives as its homepage.
-        sites = official.official_sites(autolist.parse_top(top_rows), pages, official_count, readers.http,
-                                        pause=float(os.environ.get("OFFICIAL_PAUSE_SECONDS", "2.5") or 0))
+        listed_sites = official.official_sites(
+            autolist.parse_top(top_rows), pages, official_count, readers.http,
+            pause=float(os.environ.get("OFFICIAL_PAUSE_SECONDS", "2.5") or 0),
+            budget_seconds=float(os.environ.get("OFFICIAL_LOOKUP_SECONDS", "180") or 0))
+        sites = official.merge_sites(listed_sites, official.sites_from_protocols(registry.tvl_protocols, official_count))
         found, orep = official.official_items(sites, max_age_days, now, readers.http)
         have = {i.link for i in items}
         items += [i for i in found if i.link not in have]

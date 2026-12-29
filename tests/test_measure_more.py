@@ -112,7 +112,8 @@ def test_tvl_reader():
 
 def test_protocol_list_filters_junk():
     body = b'[{"name":"Aave","slug":"aave","symbol":"AAVE"},{"name":"Bad","slug":"../x"},"junk",{"slug":"no-name"}]'
-    assert tvl.list_protocols("https://tvl", getter=lambda *a: body) == [{"name": "Aave", "slug": "aave", "symbol": "AAVE"}]
+    assert tvl.list_protocols("https://tvl", getter=lambda *a: body) == [
+        {"name": "Aave", "slug": "aave", "symbol": "AAVE", "url": "", "tvl": 0.0, "category": ""}]
 
 
 def test_dispatch(monkeypatch):
