@@ -89,6 +89,13 @@ def test_mint_and_pause_owned_by_one_wallet(monkeypatch):
     assert p.controller == "wallet" and p.controller_address == OWNER
 
 
+@pytest.mark.parametrize("dead", ["0x000000000000000000000000000000000000dead", "0x" + "0" * 39 + "1"])
+def test_owner_handed_to_a_dead_address_counts_as_no_owner(monkeypatch, dead):
+    rpc = evm_rpc({TOKEN: code_with("40c10f19")}, owner=dead)
+    p = powers.read_powers(settings(monkeypatch), Readers(rpc=rpc), "ethereum", TOKEN)
+    assert p.controller == "none"
+
+
 def test_owner_that_is_a_contract(monkeypatch):
     rpc = evm_rpc({TOKEN: code_with("f9f92be4"), OWNER: "0x6080"}, owner=OWNER)
     p = powers.read_powers(settings(monkeypatch), Readers(rpc=rpc), "ethereum", TOKEN)

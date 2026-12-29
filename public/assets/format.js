@@ -291,12 +291,13 @@ export function mergeTokens(supplyItems, watchItems) {
 }
 
 const capOf = (t) => num(t?.market?.market_cap) ?? 0;
+const isLarge = (t) => (num(t?.market?.rank) !== null ? t.market.rank <= 300 : capOf(t) >= 1e8);
 
 export function worthALook(tokens, size = 5) {
   const list = Array.isArray(tokens) ? tokens : [];
   const notCirculating = list
     .map((t) => ({ t, p: supplyPicture(t.market) }))
-    .filter(({ t, p }) => p && p.remainingPct >= 30 && capOf(t) > 0)
+    .filter(({ t, p }) => p && p.remainingPct >= 30 && isLarge(t))
     .sort((a, b) => b.p.remainingPct - a.p.remainingPct || capOf(b.t) - capOf(a.t))
     .slice(0, size);
   const mintByOneWallet = list

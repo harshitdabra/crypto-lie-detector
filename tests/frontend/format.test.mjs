@@ -152,13 +152,14 @@ test("token context helpers", () => {
 });
 
 test("tokens join and fact lists", () => {
-  const big = { chain: "ethereum", token_address: "0xA", name: "Big", symbol: "B", market: { market_cap: 100, circulating: 10, max: 100 } };
+  const big = { chain: "ethereum", token_address: "0xA", name: "Big", symbol: "B", market: { market_cap: 2e9, circulating: 10, max: 100 } };
   const small = { chain: "ethereum", token_address: "0xb", name: "Small", symbol: "S", market: { market_cap: 5, circulating: 90, max: 100 } };
   const tokens = mergeTokens([big, small], [{ chain: "ethereum", token_address: "0xa", name: "Big", symbol: "B",
     can_mint: true, controller: "wallet", upgradeable: true, market: {} }]);
   assert.equal(tokens.length, 2);
   assert.equal(tokens[0].watch.can_mint, true);
-  assert.equal(tokens[0].market.market_cap, 100); // an empty market never replaces a full one
+  assert.equal(tokens[0].market.market_cap, 2e9); // an empty market never replaces a full one
+  tokens.push({ chain: "bsc", token_address: "0xc", name: "Tiny", symbol: "T", market: { rank: 950, market_cap: 1e7, circulating: 1, max: 100 } });
   const look = worthALook(tokens);
   assert.deepEqual(look.notCirculating.map((x) => x.t.name), ["Big"]);
   assert.deepEqual(look.mintByOneWallet.map((t) => t.name), ["Big"]);

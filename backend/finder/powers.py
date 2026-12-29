@@ -25,6 +25,11 @@ IMPLEMENTATION_SLOTS = (
 )
 BEACON_SLOT = "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50"  # EIP-1967 beacon  # secret-scan: allow (public storage slot)
 ZERO = "0x" + "0" * 40
+DEAD_OWNERS = frozenset({
+    "0x000000000000000000000000000000000000dead",
+    "0x0000000000000000000000000000000000000001",
+    "0xdead000000000000000042069420694206942069",
+})
 HEX_RE = re.compile(r"^0x[0-9a-fA-F]*$")
 
 
@@ -123,7 +128,7 @@ def evm_powers(settings: Settings, readers: Readers, chain: str, token: str) -> 
             break
     if owner is None:
         p.controller = "unknown"
-    elif owner == ZERO:
+    elif owner == ZERO or owner in DEAD_OWNERS:
         p.controller = "none"
     else:
         p.controller_address = owner
