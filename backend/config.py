@@ -13,6 +13,16 @@ MIN_ADMIN_TOKEN_LENGTH = 32
 
 # Free public endpoints that need no account or key, two per chain so one can stand in for the other.
 # RPC_URL_<CHAIN> in the environment is tried first. PUBLIC_RPC_DEFAULTS=0 turns these off.
+# Hosts many projects share, so a link there is never taken as a project's own site.
+SHARED_HOSTS = frozenset({
+    "github.com", "github.io", "medium.com", "substack.com", "mirror.xyz", "notion.site", "gitbook.io",
+    "linktr.ee", "x.com", "twitter.com", "t.me", "telegram.me", "discord.gg", "discord.com", "reddit.com",
+    "youtube.com", "facebook.com", "instagram.com", "linkedin.com", "google.com", "coingecko.com",
+    "coinmarketcap.com", "coinpaprika.com", "etherscan.io", "bscscan.com", "solscan.io", "tronscan.org",
+    "vercel.app", "netlify.app", "pages.dev", "webflow.io", "wordpress.com", "blogspot.com", "carrd.co",
+})
+
+
 # Free public news feeds read for claims, added to CLAIM_FEEDS. PUBLIC_FEED_DEFAULTS=0 turns these off.
 DEFAULT_CLAIM_FEEDS = (
     "https://cointelegraph.com/rss",

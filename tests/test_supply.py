@@ -376,3 +376,37 @@ def test_board_accepts_multi_chain_rows(client, auth):
     wrong = board_row(chain="multi-chain", contracts=[
         {"chain": "solana", "address": TOKEN}, {"chain": "bsc", "address": BSC_TOKEN}])
     assert client.post("/api/admin/supply", json={"replace": True, "rows": [wrong]}, headers=auth).status_code == 422
+
+
+def test_daily_run_reads_official_blog(client, auth, tmp_path, env, monkeypatch):
+    from backend.net import FetchError
+    monkeypatch.setenv("OFFICIAL_SOURCE_COINS", "1")
+    monkeypatch.setenv("OFFICIAL_PAUSE_SECONDS", "0")
+    empty = tmp_path / "w.json"
+    empty.write_text('{"projects": []}')
+    blog = ('<?xml version="1.0"?><rss><channel><item><title>Supply update</title>'
+            '<link>https://examplelabs.example/blog/supply</link><pubDate>Sun, 27 Dec 2026 10:00:00 GMT</pubDate>'
+            '<description>The Example Labs total supply is 1,500,000,000 EXM after the upgrade.</description>'
+            '</item></channel></rss>').encode()
+    pages = {
+        TOP_URL: json.dumps(TOP).encode(),
+        "https://lists.example/platforms": json.dumps(PLATFORMS).encode(),
+        "https://examplelabs.example/feed": blog,
+    }
+
+    def http(url, timeout, max_bytes):
+        if url.startswith("https://lists.example/api/v3/coins/example-labs?"):
+            return json.dumps({"links": {"homepage": ["https://examplelabs.example"]}}).encode()
+        if url in pages:
+            return pages[url]
+        raise FetchError("not here")
+
+    readers = Readers(rpc=make_rpc({TOKEN: 1_500_000_000, OTHER: 501_000_000}), http=http)
+    api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
+    report = run(api=api, readers=readers, feeds=[], token_lists=[], watchlist_path=empty, top_coin_urls=[TOP_URL],
+                 platforms_url="https://lists.example/platforms", supply_url=None,
+                 now=datetime(2026, 12, 28, 6, tzinfo=timezone.utc))
+    assert report.errors == [] and report.official_sites == 1 and report.official_blogs == 1
+    assert report.official_posts == 1 and report.stored == 1
+    claims = client.get("/api/admin/claims", headers=auth).json()["items"]
+    assert [c["source_url"] for c in claims] == ["https://examplelabs.example/blog/supply"]

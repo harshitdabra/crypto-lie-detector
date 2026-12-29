@@ -194,6 +194,7 @@ async function renderMethod() {
       el("h1", {}, "How it works"),
       el("ol", {},
         el("li", {}, "A figure about a crypto project is taken word for word from a public source, with a link to it."),
+        el("li", {}, "Claims come from news stories and from projects' own official pages: their blog and governance forum, but only on the website their market listing gives, and only forum posts by the forum's own staff. Reposts, social posts and aggregators are not used. Every result links to the exact post."),
         el("li", {}, "Claims about fees, revenue or trading volume are only checked when they name a time window, such as \"monthly revenue\" or \"in the past 24 hours\". They are compared with a public DeFi data tracker for the same window and are reviewed by hand before they go public."),
         el("li", {}, "The same number is read on-chain, using the fairest reading of the claim. Words like \"over\" or \"capped at\" are read as a floor or a ceiling."),
         el("li", {}, "Every day, the maximum and total supply that two public market-data listings show for the top coins is also compared with the supply in the token contract. A figure is only used when both listings agree."),

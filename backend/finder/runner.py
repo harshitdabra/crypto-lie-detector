@@ -31,7 +31,7 @@ from ..models import ClaimCreate
 from ..net import FetchError, get_json
 from concurrent.futures import ThreadPoolExecutor
 
-from . import autolist, powers, supply
+from . import autolist, official, powers, supply
 from .extract import extract
 from .feeds import fetch_recent, with_story
 from .pipeline import build
@@ -98,6 +98,10 @@ class RunReport:
     supply_verified: int = 0
     watched: int = 0
     stories_read: int = 0
+    official_sites: int = 0
+    official_blogs: int = 0
+    official_forums: int = 0
+    official_posts: int = 0
     watch_failed: int = 0
     findings: list = field(default_factory=list)
     items: int = 0
@@ -123,6 +127,10 @@ class RunReport:
             f"tokens on the verified-supply board: {self.supply_verified}",
             f"tokens on the token watch: {self.watched}",
             f"full stories read: {self.stories_read}",
+            f"official project sites found: {self.official_sites}",
+            f"official blogs read: {self.official_blogs}",
+            f"official forums read (staff posts only): {self.official_forums}",
+            f"recent official posts: {self.official_posts}",
             f"token watch reads that failed: {self.watch_failed}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
@@ -207,6 +215,16 @@ def run(
             report.errors.append("TVL protocol list failed to load")
 
     items, report.feeds_failed = fetch_recent(feeds, max_age_days, now, readers.http)
+    official_count = int(os.environ.get("OFFICIAL_SOURCE_COINS", "60") or 0)
+    if official_count > 0 and top_rows:
+        # Each project's own blog and forum, only on the domain its listing gives as its homepage.
+        sites = official.official_sites(autolist.parse_top(top_rows), pages, official_count, readers.http,
+                                        pause=float(os.environ.get("OFFICIAL_PAUSE_SECONDS", "2.5") or 0))
+        found, orep = official.official_items(sites, max_age_days, now, readers.http)
+        have = {i.link for i in items}
+        items += [i for i in found if i.link not in have]
+        report.official_sites, report.official_blogs = orep.sites, orep.blogs
+        report.official_forums, report.official_posts = orep.forums, orep.posts
     report.items = len(items)
     if os.environ.get("READ_FULL_STORIES", "1").strip() != "0" and items:
         # Feeds carry a line or two; the figures are in the story itself, read from its public page.
