@@ -524,5 +524,6 @@ test("issuer-backed tokens read as plain facts and stay off the home lists", asy
   await listeners.hashchange();
   await settle();
   assert.match(appRoot.textContent, /These controls are how tokens like this are normally run\./);
+  assert.doesNotMatch(appRoot.textContent, /can still reach the market/);
   assert.match(appRoot.textContent, /Report an error about this token/);
 });

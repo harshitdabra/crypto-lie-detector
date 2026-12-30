@@ -556,7 +556,7 @@ async function renderToken(chain, address) {
         ? el("div", {},
             supplyBar(p),
             el("p", {}, `${p.circulatingPct.toFixed(1)}% of the ${p.against} supply is circulating. ` +
-              (p.remaining > 0 ? `The other ${formatCompact(p.remaining)}${unit} can still reach the market.` : "All of it is already in circulation.") +
+              (issuer ? "" : p.remaining > 0 ? `The other ${formatCompact(p.remaining)}${unit} can still reach the market.` : "All of it is already in circulation.") +
               (p.fdvRatio && p.fdvRatio >= 1.05 ? ` Fully diluted value is ${p.fdvRatio.toFixed(1)}x the market cap.` : "")))
         : el("p", { class: "muted" }, "Circulating supply isn't available for this token."),
       el("dl", { class: "facts" },
