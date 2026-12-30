@@ -17,8 +17,7 @@ import {
   tokenHref,
   tokenKey,
   worthALook,
-  issuerNote,
-  issuerOf,
+  classifyToken,
   WATCH_HELP,
   WATCH_LABELS,
   controllerLabel,
@@ -246,13 +245,15 @@ async function renderMethod() {
   let limits = { matches: 10, partly_matches: 30 };
   let days = 5;
   let maxGap = 200;
+  let autoOn = true;
   try {
     const cfg = await getJson("/api/config");
     if (cfg?.verdict_limits_pct) limits = cfg.verdict_limits_pct;
     if (cfg?.reply_window_working_days) days = cfg.reply_window_working_days;
     if (typeof cfg?.auto_max_gap_pct === "number") maxGap = cfg.auto_max_gap_pct;
+    autoOn = cfg?.auto_publish !== false;
   } catch {
-    // fall back to the defaults above
+    autoOn = true;
   }
   show(
     el("section", { class: "method" },
@@ -264,10 +265,13 @@ async function renderMethod() {
         el("li", {}, "The same number is read on-chain, using the fairest reading of the claim. Words like \"over\" or \"capped at\" are read as a floor or a ceiling."),
         el("li", {}, "Every day, the maximum and total supply that two public market-data listings show for the top coins is also compared with the supply in the token contract. A figure is only used when both listings agree."),
         el("li", {}, "Every day, the contract of each checked token is also read to see what it can do (create new tokens, pause transfers, block wallets, change its code) and who controls it. This is shown on the Token watch page, without any verdict."),
+        el("li", {}, "Before any control is highlighted, each token is sorted by type: stablecoin, issuer-backed or tokenized asset, wrapped or staked token, exchange token, or a contract run by a multisig or governance. For these, controls like minting or upgrades are how the token normally works, so they are described as such and never put in a highlighted list. Tokens whose controls can't be read clearly are looked at by hand first."),
         el("li", {}, "The two numbers are compared and the gap is shown, with the method, the time of the reading, and links to the claim and the on-chain record."),
       ),
       el("h2", {}, "What gets published"),
-      el("p", {}, "Results are published automatically only when they are clear-cut. All of these must be true:"),
+      el("p", {}, autoOn
+        ? "Results are published automatically only when they are clear-cut. All of these must be true:"
+        : "Every new result is looked at by hand before it goes public, and only clear-cut ones are published. All of these must be true:"),
       el("ul", {},
         el("li", {}, "The number is one direct reading from a token contract or wallet, not an estimate or a total from an outside tracker."),
         el("li", {}, "The project's contract address comes from a public list and is checked on-chain, and the claim names an exact figure."),
@@ -411,7 +415,7 @@ function yesNo(value) {
 
 function watchCard(r) {
   const flags = watchFlags(r);
-  const issuer = issuerOf(r);
+  const ctx = classifyToken(r, r);
   const solana = r.chain === "solana";
   const top10 = typeof r.top10_pct === "number" ? `${r.top10_pct.toFixed(1)}%` : null;
   return el("li", { class: "supply-card" },
@@ -421,12 +425,12 @@ function watchCard(r) {
           el("strong", {}, r.name),
           el("span", { class: "muted" }, ` ${r.symbol}`),
           el("span", { class: "chip" }, r.chain),
-          issuer ? el("span", { class: "chip" }, "Issuer-backed") : null),
+          ctx.label ? el("span", { class: "chip" }, ctx.label) : null),
         el("span", { class: "flags" },
           flags.length
             ? flags.map((f) => watchBadge(f, "badge-power"))
             : [watchBadge(WATCH_LABELS.clean, "badge-clean")])),
-      issuer ? el("p", { class: "supply-facts" }, issuerNote(issuer)) : null,
+      ctx.note && flags.length ? el("p", { class: "supply-facts" }, ctx.note) : null,
       el("dl", { class: "facts supply-facts" },
         row(WATCH_LABELS.mint, yesNo(r.can_mint)),
         solana ? null : row(WATCH_LABELS.pause, yesNo(r.can_pause)),
@@ -537,14 +541,14 @@ async function renderToken(chain, address) {
   const proof = w?.link || (Array.isArray(s?.links) && s.links.length >= 3 ? s.links[2] : null);
   const checked = s?.checked_on || w?.checked_on;
   const solana = t.chain === "solana";
-  const issuer = issuerOf(t);
+  const ctx = classifyToken(t, w);
 
   show(
     el("article", { class: "claim" },
       el("p", {}, el("a", { href: "#/" }, "Back to today's check")),
       el("h1", {}, t.name, el("span", { class: "muted" }, ` ${t.symbol}`)),
       el("p", {}, el("span", { class: "chip" }, t.chain), typeof m.rank === "number" ? el("span", { class: "chip" }, `Rank #${m.rank}`) : null,
-        issuer ? el("span", { class: "chip" }, "Issuer-backed") : null),
+        ctx.label ? el("span", { class: "chip" }, ctx.label) : null),
       el("div", { class: "stats" },
         stat(formatUsd(m.price), "price"),
         stat(formatChange(m.change_24h), "change in 24 hours"),
@@ -556,7 +560,7 @@ async function renderToken(chain, address) {
         ? el("div", {},
             supplyBar(p),
             el("p", {}, `${p.circulatingPct.toFixed(1)}% of the ${p.against} supply is circulating. ` +
-              (issuer ? "" : p.remaining > 0 ? `The other ${formatCompact(p.remaining)}${unit} can still reach the market.` : "All of it is already in circulation.") +
+              (ctx.issuerLike ? "" : p.remaining > 0 ? `The other ${formatCompact(p.remaining)}${unit} can still reach the market.` : "All of it is already in circulation.") +
               (p.fdvRatio && p.fdvRatio >= 1.05 ? ` Fully diluted value is ${p.fdvRatio.toFixed(1)}x the market cap.` : "")))
         : el("p", { class: "muted" }, "Circulating supply isn't available for this token."),
       el("dl", { class: "facts" },
@@ -570,7 +574,7 @@ async function renderToken(chain, address) {
       el("h2", {}, "Contract controls"),
       w
         ? el("div", {},
-            issuer ? el("p", {}, issuerNote(issuer)) : null,
+            ctx.note && flags.length ? el("p", {}, ctx.note) : null,
             el("p", { class: "flags" }, flags.length
               ? flags.map((f) => el("span", { class: "badge badge-power", title: WATCH_HELP[f] ?? "" }, f))
               : [el("span", { class: "badge badge-clean", title: WATCH_HELP[WATCH_LABELS.clean] }, WATCH_LABELS.clean)]),

@@ -1,6 +1,6 @@
 // Review page. The admin token stays in this browser tab only (sessionStorage)
 // and is sent as a Bearer header. Every element is built from text nodes.
-import { CONFIDENCE_LABELS, formatDate, safeHttpsUrl, verdictClass, verdictLabel } from "./format.js";
+import { CONFIDENCE_LABELS, formatDate, mergeTokens, needsReview, safeHttpsUrl, tokenHref, verdictClass, verdictLabel, watchFlags } from "./format.js";
 import { TOKEN_KEY, compareLine, draftNote, groupClaims, looksLikeToken } from "./admin-core.js";
 
 const root = document.getElementById("admin");
@@ -162,6 +162,7 @@ async function render() {
   if (!looksLikeToken(token())) return renderLogin();
   let data;
   let requests = [];
+  let toLook = [];
   try {
     if (!sessionStorage.getItem("cld_schema_ok")) {
       await api("POST", "/api/admin/schema", {}); // brings the database up to date; safe to repeat
@@ -170,6 +171,8 @@ async function render() {
     data = await api("GET", "/api/admin/claims");
     requests = (await api("GET", "/api/admin/corrections"))?.items ?? [];
     const cfg = await fetch("/api/config", { credentials: "omit" }).then((r) => r.json()).catch(() => null);
+    const watch = await fetch("/api/watch", { credentials: "omit" }).then((r) => r.json()).catch(() => null);
+    toLook = needsReview(mergeTokens([], watch?.items));
     if (cfg?.reply_window_working_days) replyDays = cfg.reply_window_working_days;
   } catch (err) {
     return renderLogin(err.message);
@@ -185,6 +188,14 @@ async function render() {
     el("section", {},
       el("h2", {}, `Correction requests (${requests.length})`),
       requests.length ? el("ul", { class: "cards" }, requests.map(requestCard)) : el("p", { class: "muted" }, "No open requests.")),
+    el("section", {},
+      el("h2", {}, `Tokens to look at (${toLook.length})`),
+      el("p", { class: "muted small" }, "These have controls, but the contract doesn't show who holds them, so they stay off the highlighted lists on the home page. Nothing to do unless one looks wrong."),
+      toLook.length
+        ? el("ul", {}, toLook.map((t) => el("li", {},
+            el("a", { href: `/${tokenHref(t.chain, t.token_address)}`, target: "_blank", rel: "noopener" }, `${t.name} ${t.symbol}`),
+            ` (${t.chain}): ${watchFlags(t.watch).join(", ")}`)))
+        : el("p", { class: "muted" }, "None today.")),
     section("Hidden after a correction request", g.hidden, "hidden", "Nothing hidden."),
     section("Kept private (optional review)", g.review, "review", "Nothing kept private."),
     section("Approved, waiting for the reply window", g.waiting, "waiting", "None waiting."),

@@ -297,16 +297,17 @@ export function worthALook(tokens, size = 5) {
   const list = Array.isArray(tokens) ? tokens : [];
   const notCirculating = list
     .map((t) => ({ t, p: supplyPicture(t.market) }))
-    .filter(({ t, p }) => p && p.remainingPct >= 30 && isLarge(t) && !issuerOf(t))
+    .filter(({ t, p }) => p && p.remainingPct >= 30 && isLarge(t) && !classifyToken(t, t.watch).issuerLike)
     .sort((a, b) => b.p.remainingPct - a.p.remainingPct || capOf(b.t) - capOf(a.t))
     .slice(0, size);
   const mintByOneWallet = list
-    .filter((t) => !issuerOf(t))
+    .filter((t) => !classifyToken(t, t.watch).expected)
     .filter((t) => t.watch?.can_mint === true && t.watch?.controller === "wallet" && t.chain !== "solana")
     .sort((a, b) => capOf(b) - capOf(a))
     .slice(0, size);
   const changeable = list
-    .filter((t) => t.watch?.upgradeable === true && !issuerOf(t))
+    .filter((t) => t.watch?.upgradeable === true && t.watch?.controller === "wallet" && t.chain !== "solana")
+    .filter((t) => !classifyToken(t, t.watch).expected)
     .sort((a, b) => capOf(b) - capOf(a))
     .slice(0, size);
   return { notCirculating, mintByOneWallet, changeable };
@@ -317,13 +318,52 @@ export const ISSUER_TOKENS = Object.freeze({
   "ethereum:0x45804880de22913dafe09f4980848ece6ecbaf78": { issuer: "Paxos", backing: "physical gold" },
   "ethereum:0xdac17f958d2ee523a2206206994597c13d831ec7": { issuer: "Tether", backing: "US dollar reserves" },
   "ethereum:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": { issuer: "Circle", backing: "US dollar reserves" },
+  "ethereum:0x4fabb145d64652a948d72533023f6e7a623c7c53": { issuer: "Paxos", backing: "US dollar reserves" },
 });
 
-export function issuerOf(t) {
-  return ISSUER_TOKENS[tokenKey(t?.chain, t?.token_address)] ?? null;
+const EXCHANGE_TOKENS = new Set(["BNB", "OKB", "LEO", "CRO", "GT", "KCS", "BGB", "HT", "MX", "WBT", "BTSE", "HSK", "NEXO", "BIT"]);
+
+const TYPE_TEXT = Object.freeze({
+  issuer: { label: "Issuer-backed", note: (i) => `Issued by ${i.issuer} and backed by ${i.backing}. The issuer creates tokens when people buy, removes them when they redeem, and can update the contract. These controls are how tokens like this are normally run.` },
+  stablecoin: { label: "Stablecoin", note: () => "A stablecoin. New tokens are created when people deposit and removed when they redeem, so controls like these are part of how it works." },
+  tokenized: { label: "Tokenized asset", note: () => "A token that tracks an asset held by its issuer, such as a share or a commodity. The issuer creates and removes tokens as people buy and redeem." },
+  wrapped: { label: "Wrapped or staked", note: () => "A wrapped, bridged or staked version of another asset. Tokens are created when the original is deposited and removed when it is withdrawn, so a mint function is expected." },
+  exchange: { label: "Exchange token", note: () => "The token of a crypto exchange, which manages its supply, often with published burn programs." },
+  governed: { label: "", note: () => "Its controls are held by another contract, usually a multisig or the project's governance, so no single key can use them alone." },
+  renounced: { label: "", note: () => "No owner is set, so owner-only functions can't be used. Other roles in the contract may still hold some controls." },
+});
+
+function hasPowers(w) {
+  return Boolean(w && (w.can_mint || w.can_pause || w.can_block || w.upgradeable));
 }
 
-export function issuerNote(info) {
-  return `Issued by ${info.issuer} and backed by ${info.backing}. The issuer creates tokens when people buy, ` +
-    "removes them when they redeem, and can update the contract. These controls are how tokens like this are normally run.";
+export function classifyToken(token, watch) {
+  const name = String(token?.name ?? "");
+  const symbol = String(token?.symbol ?? "").toUpperCase();
+  const price = num(token?.market?.price);
+  const issuer = ISSUER_TOKENS[tokenKey(token?.chain, token?.token_address)];
+  let type = "other";
+  if (issuer) type = "issuer";
+  else if (/tokenized stock|\(xstock\)|tokenized (gold|silver|treasur)/i.test(name) || (/\bgold\b/i.test(name) && price !== null && price > 500)) type = "tokenized";
+  else if (price !== null && Math.abs(price - 1) <= 0.015 && /usd|eur|dai|stable/i.test(`${name} ${symbol}`)) type = "stablecoin";
+  else if (/^(wrapped|bridged)\b|\bstaked\b|liquid staking|restaked/i.test(name) || /^(W|CB|ST|R)(BTC|ETH|SOL|BNB)$/.test(symbol)) type = "wrapped";
+  else if (EXCHANGE_TOKENS.has(symbol) || /(exchange|platform) token/i.test(name)) type = "exchange";
+  const controller = watch?.controller;
+  const solana = token?.chain === "solana";
+  if (type === "other" && controller === "contract" && !solana) type = "governed";
+  if (type === "other" && controller === "none") type = "renounced";
+  const text = TYPE_TEXT[type];
+  const expected = type !== "other";
+  return {
+    type,
+    label: text?.label ?? "",
+    note: text ? text.note(issuer) : "",
+    expected,
+    issuerLike: ["issuer", "stablecoin", "tokenized", "wrapped"].includes(type),
+    review: !expected && hasPowers(watch) && (controller === "unknown" || !controller),
+  };
+}
+
+export function needsReview(tokens) {
+  return (Array.isArray(tokens) ? tokens : []).filter((t) => classifyToken(t, t.watch).review);
 }

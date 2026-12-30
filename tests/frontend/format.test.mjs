@@ -11,6 +11,8 @@ import {
   mergeTokens,
   supplyPicture,
   worthALook,
+  classifyToken,
+  needsReview,
   WATCH_HELP,
   WATCH_LABELS,
   formatCompact,
@@ -164,4 +166,40 @@ test("tokens join and fact lists", () => {
   assert.deepEqual(look.notCirculating.map((x) => x.t.name), ["Big"]);
   assert.deepEqual(look.mintByOneWallet.map((t) => t.name), ["Big"]);
   assert.deepEqual(look.changeable.map((t) => t.name), ["Big"]);
+});
+
+test("each token gets a type before any control is highlighted", () => {
+  const w = (over) => ({ can_mint: true, can_pause: false, can_block: false, upgradeable: false, controller: "wallet", ...over });
+  const c = (name, symbol, price, watch, extra = {}) => classifyToken({ name, symbol, chain: "ethereum", token_address: "0x1", market: { price }, ...extra }, watch);
+  assert.equal(c("Dai", "DAI", 1.0, w({ controller: "unknown" })).type, "stablecoin");
+  assert.equal(c("NVIDIA (Coinbase Tokenized Stock)", "NVDAC", 140, w({})).type, "tokenized");
+  assert.equal(c("Wrapped Bitcoin", "WBTC", 90000, w({})).type, "wrapped");
+  assert.equal(c("Lido Staked ETH", "STETH", 3000, w({})).type, "wrapped");
+  assert.equal(c("BTSE Token", "BTSE", 1.4, w({})).type, "exchange");
+  assert.equal(c("Some DAO", "SDAO", 0.5, w({ controller: "contract" })).type, "governed");
+  assert.equal(c("Old Token", "OLD", 0.5, w({ controller: "none" })).type, "renounced");
+  const gold = classifyToken({ name: "Tether Gold", symbol: "XAUT", chain: "ethereum",
+    token_address: "0x68749665FF8D2d112Fa859AA293F07A622782F38", market: { price: 3500 } }, w({ controller: "contract", upgradeable: true }));
+  assert.equal(gold.type, "issuer");
+  assert.match(gold.note, /^Issued by Tether and backed by physical gold\./);
+  const plain = c("Plain Coin", "PLN", 0.3, w({}));
+  assert.equal(plain.type, "other");
+  assert.equal(plain.expected, false);
+  assert.equal(plain.review, false);
+  assert.equal(c("Unclear Coin", "UNC", 0.3, w({ controller: "unknown" })).review, true);
+  assert.equal(c("Quiet Coin", "QC", 0.3, w({ can_mint: false, controller: "unknown" })).review, false);
+  assert.equal(c("Not A Stable", "USDX", 0.7, w({})).type, "other");
+});
+
+test("only tokens that need a look go to the admin list, and normal types stay off the home lists", () => {
+  const tokens = mergeTokens([], [
+    { chain: "ethereum", token_address: "0xa", name: "Plain Coin", symbol: "PLN", can_mint: true, controller: "wallet", upgradeable: true, market: { market_cap: 5 } },
+    { chain: "ethereum", token_address: "0xb", name: "Some DAO", symbol: "SDAO", can_mint: true, controller: "contract", upgradeable: true, market: { market_cap: 9 } },
+    { chain: "ethereum", token_address: "0xc", name: "Unclear Coin", symbol: "UNC", can_mint: true, controller: "unknown", upgradeable: true, market: { market_cap: 7 } },
+    { chain: "ethereum", token_address: "0xd", name: "Dai", symbol: "DAI", can_mint: true, controller: "wallet", market: { market_cap: 8, price: 1 } },
+  ]);
+  const look = worthALook(tokens);
+  assert.deepEqual(look.mintByOneWallet.map((t) => t.symbol), ["PLN"]);
+  assert.deepEqual(look.changeable.map((t) => t.symbol), ["PLN"]);
+  assert.deepEqual(needsReview(tokens).map((t) => t.symbol), ["UNC"]);
 });

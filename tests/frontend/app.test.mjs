@@ -145,11 +145,16 @@ test("method page uses config", async () => {
 });
 
 test("method page explains what is published automatically", async () => {
-  responses = { "/api/config": [200, { auto_max_gap_pct: 150, reply_window_working_days: 5 }] };
+  responses = { "/api/config": [200, { auto_max_gap_pct: 150, reply_window_working_days: 5, auto_publish: true }] };
   window.location.hash = "#/method";
   await listeners.hashchange();
   await settle();
   assert.match(appRoot.textContent, /published automatically only when they are clear-cut/);
+  assert.match(appRoot.textContent, /sorted by type/);
+  responses = { "/api/config": [200, { auto_max_gap_pct: 150, reply_window_working_days: 5, auto_publish: false }] };
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /looked at by hand before it goes public/);
   assert.match(appRoot.textContent, /under 150%/);
   assert.match(appRoot.textContent, /second time on a later day/);
 });
