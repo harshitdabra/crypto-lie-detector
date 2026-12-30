@@ -7,6 +7,8 @@ name: Find claims
 on:
   schedule:
     - cron: "15 5 * * *"  # every day at 05:15 UTC (09:15 in Dubai)
+    - cron: "50 5 * * *"  # backup starts in case GitHub delays or drops the first one
+    - cron: "35 6 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -72,6 +74,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
           SURVEY: ${{ inputs.survey && '1' || '0' }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && python scripts/ran_today.py; then
+            echo "Today's run already finished."
+            exit 0
+          fi
           if [ "$SURVEY" = "1" ]; then
             python scripts/auto_run.py --dry-run --survey "$RUNNER_TEMP/survey.json"
           elif [ "$DRY_RUN" = "1" ]; then

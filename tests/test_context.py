@@ -73,3 +73,23 @@ def test_board_upload_stays_under_the_size_limit(client, auth):
     api = AdminApi("https://site.example", ADMIN_TOKEN, pause=0, opener=opener_for(client))
     upload_board(api, rows, report)
     assert report.errors == [] and client.get("/api/supply").json()["total"] == 120
+
+
+def test_ran_today(monkeypatch):
+    import importlib.util
+    from datetime import datetime, timezone
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("ran_today", Path(__file__).parent.parent / "scripts" / "ran_today.py")
+    mod = importlib.util.module_from_spec(spec)
+    monkeypatch.syspath_prepend(str(Path(__file__).parent.parent / "scripts"))
+    spec.loader.exec_module(mod)
+    today = datetime.now(timezone.utc).date().isoformat()
+    answers = {}
+    monkeypatch.setattr(mod, "get_json", lambda url, t, m: answers["v"])
+    monkeypatch.setenv("CLD_API_URL", "https://site.example")
+    answers["v"] = {"day": today, "counts": {}}
+    assert mod.main() == 0
+    answers["v"] = {"day": "2020-01-01", "counts": {}}
+    assert mod.main() == 1
+    monkeypatch.setenv("CLD_API_URL", "")
+    assert mod.main() == 1

@@ -217,3 +217,15 @@ def test_watch_upload_in_pieces(client, auth):
     report = RunReport()
     upload_board(api, rows, report, path="/api/admin/watch")
     assert report.errors == [] and client.get("/api/watch").json()["total"] == 85
+
+
+def test_tron_controller_shown_as_tron_address(monkeypatch):
+    from backend.measure import tron
+    monkeypatch.setenv("RPC_URL_TRON", "https://tron.example")
+    token = "TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9"
+    hex_token = tron.to_hex(token)
+    s = Settings(database_url="sqlite:///:memory:", admin_token="")
+    rpc = evm_rpc({hex_token: code_with("40c10f19")}, owner=OWNER)
+    p = powers.read_powers(s, Readers(rpc=rpc), "tron", token)
+    assert p.controller == "wallet" and p.controller_address == tron.from_hex(OWNER)
+    assert p.controller_address.startswith("T")

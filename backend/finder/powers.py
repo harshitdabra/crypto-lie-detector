@@ -131,7 +131,7 @@ def evm_powers(settings: Settings, readers: Readers, chain: str, token: str) -> 
     elif owner == ZERO or owner in DEAD_OWNERS:
         p.controller = "none"
     else:
-        p.controller_address = owner
+        p.controller_address = tron.from_hex(owner) if chain == "tron" else owner
         try:
             owner_code = _code(settings, readers, chain, owner)
             p.controller = "contract" if len(owner_code) > 2 else "wallet"
