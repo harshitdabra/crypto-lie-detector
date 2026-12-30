@@ -429,7 +429,9 @@ class ClaimRepository:
 
     # -- correction requests -------------------------------------------------
     def add_correction(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Store a request from the public site. A correction or takedown hides the page at once."""
+        """Store a request from the public site. A correction or takedown hides a result page at once."""
+        if not data.get("slug"):
+            return self._add_page_request(data)
         row = self.db.fetch_one(
             "SELECT id FROM claims WHERE slug = :slug AND approved = :yes AND hidden = :no",
             {"slug": data["slug"], "yes": True, "no": False},
@@ -446,10 +448,11 @@ class ClaimRepository:
         with self.db.transaction() as conn:
             self.db.run(
                 conn,
-                "INSERT INTO correction_requests (claim_id, kind, relation, name, email, message, status, created_at) "
-                "VALUES (:claim_id, :kind, :relation, :name, :email, :message, :status, :now)",
+                "INSERT INTO correction_requests (claim_id, page, kind, relation, name, email, message, status, "
+                "created_at) VALUES (:claim_id, :page, :kind, :relation, :name, :email, :message, :status, :now)",
                 {
-                    "claim_id": claim_id, "kind": data["kind"], "relation": data["relation"],
+                    "claim_id": claim_id, "page": f"#/claim/{data['slug']}", "kind": data["kind"],
+                    "relation": data["relation"],
                     "name": data["name"], "email": data["email"], "message": data["message"],
                     "status": "open", "now": now_iso(),
                 },
@@ -464,9 +467,28 @@ class ClaimRepository:
                 self._log(conn, claim_id, "reply received", "from the public site")
         return {"hidden": hide}
 
+    def _too_many_open(self) -> bool:
+        row = self.db.fetch_one("SELECT COUNT(*) AS n FROM correction_requests WHERE status = :open", {"open": "open"})
+        return bool(row and int(row["n"]) >= 500)
+
+    def _add_page_request(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A request about a page that isn't a result, such as a token profile or the site itself."""
+        if self._too_many_open():
+            raise Conflict("too many open requests right now, please try again later")
+        with self.db.transaction() as conn:
+            self.db.run(
+                conn,
+                "INSERT INTO correction_requests (claim_id, page, kind, relation, name, email, message, status, "
+                "created_at) VALUES (NULL, :page, :kind, :relation, :name, :email, :message, :status, :now)",
+                {"page": data.get("page") or "#/", "kind": data["kind"], "relation": data["relation"],
+                 "name": data["name"], "email": data["email"], "message": data["message"],
+                 "status": "open", "now": now_iso()},
+            )
+        return {"hidden": False}
+
     def list_corrections(self, status: str = "open") -> list[dict[str, Any]]:
         rows = self.db.fetch_all(
-            "SELECT r.id, r.claim_id, r.kind, r.relation, r.name, r.email, r.message, r.status, r.created_at, "
+            "SELECT r.id, r.claim_id, r.page, r.kind, r.relation, r.name, r.email, r.message, r.status, r.created_at, "
             "r.closed_at, c.slug, c.project_name, c.hidden FROM correction_requests r "
             "LEFT JOIN claims c ON c.id = r.claim_id WHERE r.status = :status ORDER BY r.id DESC LIMIT 200",
             {"status": status},
@@ -485,7 +507,8 @@ class ClaimRepository:
                 conn, "UPDATE correction_requests SET status = :closed, closed_at = :now WHERE id = :id",
                 {"closed": "closed", "now": now_iso(), "id": request_id},
             )
-            self._log(conn, int(row["claim_id"]), "request closed", "")
+            if row["claim_id"] is not None:
+                self._log(conn, int(row["claim_id"]), "request closed", "")
         return {"ok": True}
 
     def unhide(self, claim_id: int) -> dict[str, Any]:

@@ -191,6 +191,49 @@ test("correction form sends the request and reports a hidden page", async () => 
   assert.match(appRoot.textContent, /taken off the site/);
 });
 
+test("report page has a form that sends the page you came from", async () => {
+  responses = { "/api/watch": [200, { items: [] }], "/api/corrections": [202, { ok: true, hidden: false }] };
+  window.location.hash = "#/watch";
+  await listeners.hashchange();
+  await settle();
+  window.location.hash = "#/corrections";
+  await listeners.hashchange();
+  await settle();
+  const byId = (id) => appRoot.findAll((n) => n.attrs.id === id)[0];
+  assert.equal(byId("page").attrs.value, "#/watch");
+  byId("page").value = "#/watch";
+  byId("kind").value = "correction";
+  byId("relation").value = "other";
+  byId("name").value = "Ana";
+  byId("email").value = "ana@example.com";
+  byId("message").value = "One of the labels looks wrong to me.";
+  await appRoot.findAll((n) => n.tagName === "button")[0].listeners.click();
+  await settle();
+  assert.deepEqual(sent.at(-1).body, {
+    kind: "correction", relation: "other", name: "Ana", email: "ana@example.com",
+    message: "One of the labels looks wrong to me.", website: "", page: "#/watch",
+  });
+  assert.match(appRoot.textContent, /has been received/);
+});
+
+test("report page from a result sends that result", async () => {
+  responses = { "/api/claims/demo-alpha": [200, claim], "/api/corrections": [202, { ok: true, hidden: false }] };
+  window.location.hash = "#/claim/demo-alpha";
+  await listeners.hashchange();
+  await settle();
+  window.location.hash = "#/corrections";
+  await listeners.hashchange();
+  await settle();
+  const byId = (id) => appRoot.findAll((n) => n.attrs.id === id)[0];
+  assert.equal(byId("page"), undefined);
+  byId("name").value = "Ana";
+  byId("email").value = "ana@example.com";
+  byId("message").value = "The figure is out of date now.";
+  await appRoot.findAll((n) => n.tagName === "button")[0].listeners.click();
+  await settle();
+  assert.equal(sent.at(-1).body.slug, "demo-alpha");
+});
+
 test("corrections page and bad correction links", async () => {
   window.location.hash = "#/corrections";
   await listeners.hashchange();
@@ -399,7 +442,7 @@ test("home page: run summary, results and plain fact lists", async () => {
   assert.match(text, /69% of the maximum supply is not circulating yet \(6\.9B of 10B\)\. Fully diluted value is 3\.2x the market cap\./);
   assert.match(text, /Can create new tokens, controlled by one wallet/);
   assert.match(text, /Controller 0x9999…9999/);
-  assert.match(text, /Contract code can be changed/);
+  assert.match(text, /Upgradeable contracts/);
   const links = appRoot.findAll((n) => n.tagName === "a").map((a) => a.attrs.href);
   assert.ok(links.includes(`#/token/ethereum/${ADDR}`));
   assert.doesNotMatch(text, /\u2014/);
@@ -453,4 +496,33 @@ test("cards link to the token profile", async () => {
   await settle();
   assert.match(appRoot.textContent, /Rank #40, market cap \$2\.8B, 31% of maximum supply circulating/);
   assert.ok(appRoot.findAll((n) => n.tagName === "a").some((a) => a.attrs.href === `#/token/ethereum/${ADDR}`));
+});
+
+test("issuer-backed tokens read as plain facts and stay off the home lists", async () => {
+  const XAUT = "0x68749665ff8d2d112fa859aa293f07a622782f38";
+  const xaut = watchItem(7, { name: "Tether Gold", symbol: "XAUT", token_address: XAUT, can_mint: true, upgradeable: true,
+    controller: "wallet", controller_address: "0x" + "c".repeat(40), market: { ...MARKET, rank: 27 } });
+  responses = {
+    "/api/claims": [200, { items: [], total: 0 }],
+    "/api/summary": [200, { day: "2026-12-30", counts: {} }],
+    "/api/supply": [200, { items: [] }],
+    "/api/watch": [200, { items: [xaut] }],
+  };
+  window.location.hash = "#/";
+  await listeners.hashchange();
+  await settle();
+  assert.doesNotMatch(appRoot.textContent, /Tether Gold/);
+
+  window.location.hash = "#/watch";
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /Issuer-backed/);
+  assert.match(appRoot.textContent, /Issued by Tether and backed by physical gold\./);
+
+  responses["/api/claims"] = [200, { items: [] }];
+  window.location.hash = `#/token/ethereum/${XAUT}`;
+  await listeners.hashchange();
+  await settle();
+  assert.match(appRoot.textContent, /These controls are how tokens like this are normally run\./);
+  assert.match(appRoot.textContent, /Report an error about this token/);
 });

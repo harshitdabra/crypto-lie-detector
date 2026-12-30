@@ -82,7 +82,7 @@ form.correction textarea { min-height: 8rem; }
 .supply-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .supply-figure { white-space: nowrap; }
 .flags { display: flex; flex-wrap: wrap; gap: .3rem; }
-.badge-power { background: var(--amber); color: #111; cursor: help; }
+.badge-power { background: transparent; color: var(--text); border: 1px solid var(--muted); cursor: help; }
 .badge-clean { background: var(--gray); cursor: help; }
 .watch-key { margin: .5rem 0 1rem; }
 .watch-key summary { cursor: pointer; color: var(--link); }

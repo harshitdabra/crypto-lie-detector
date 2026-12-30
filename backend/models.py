@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .wording import check_wording
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+PAGE_RE = re.compile(r"^#/[A-Za-z0-9/_.\-]{0,180}$")
 CHAIN_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 TRON_ADDRESS_RE = re.compile(r"^T[1-9A-HJ-NP-Za-km-z]{33}$")
@@ -201,7 +202,8 @@ def _plain_text(value: str, name: str) -> str:
 class CorrectionCreate(_Strict):
     """A request sent from the public site. Stored privately, never shown on the site."""
 
-    slug: str = Field(min_length=3, max_length=80)
+    slug: str | None = Field(default=None, min_length=3, max_length=80)
+    page: str = Field(default="", max_length=200)
     kind: Literal["correction", "takedown", "reply"]
     relation: Literal["project", "other"]
     name: str = Field(min_length=1, max_length=120)
@@ -211,8 +213,15 @@ class CorrectionCreate(_Strict):
 
     @field_validator("slug")
     @classmethod
-    def _slug(cls, v: str) -> str:
-        if not SLUG_RE.match(v):
+    def _slug(cls, v: str | None) -> str | None:
+        if v is not None and not SLUG_RE.match(v):
+            raise ValueError("unknown page")
+        return v
+
+    @field_validator("page")
+    @classmethod
+    def _page(cls, v: str) -> str:
+        if v and not PAGE_RE.match(v):
             raise ValueError("unknown page")
         return v
 

@@ -17,6 +17,8 @@ import {
   tokenHref,
   tokenKey,
   worthALook,
+  issuerNote,
+  issuerOf,
   WATCH_HELP,
   WATCH_LABELS,
   controllerLabel,
@@ -167,8 +169,8 @@ async function renderList() {
       section("Can create new tokens, controlled by one wallet",
         "The contract has a function that adds new tokens, and a single key controls it. This shows what the code allows, not that it will be used.",
         look.mintByOneWallet.map((t) => tokenLine(t, `Market cap ${formatUsd(t.market?.market_cap)}. Controller ${shortAddress(t.watch.controller_address)}.`))),
-      section("Contract code can be changed",
-        "These contracts are proxies, so whoever controls them can swap the code behind the token for new code.",
+      section("Upgradeable contracts",
+        "Whoever controls these contracts can replace the code behind the token. Issuer-backed tokens such as tokenized gold and stablecoins are left out here, since they are normally run this way.",
         look.changeable.map((t) => tokenLine(t, `Market cap ${formatUsd(t.market?.market_cap)}.`))),
       el("p", {}, el("a", { href: "#/supply" }, "See every token in the supply check"), " · ", el("a", { href: "#/watch" }, "See every contract in the token watch")),
       disclaimer(),
@@ -409,6 +411,7 @@ function yesNo(value) {
 
 function watchCard(r) {
   const flags = watchFlags(r);
+  const issuer = issuerOf(r);
   const solana = r.chain === "solana";
   const top10 = typeof r.top10_pct === "number" ? `${r.top10_pct.toFixed(1)}%` : null;
   return el("li", { class: "supply-card" },
@@ -417,11 +420,13 @@ function watchCard(r) {
         el("span", { class: "supply-name" },
           el("strong", {}, r.name),
           el("span", { class: "muted" }, ` ${r.symbol}`),
-          el("span", { class: "chip" }, r.chain)),
+          el("span", { class: "chip" }, r.chain),
+          issuer ? el("span", { class: "chip" }, "Issuer-backed") : null),
         el("span", { class: "flags" },
           flags.length
             ? flags.map((f) => watchBadge(f, "badge-power"))
             : [watchBadge(WATCH_LABELS.clean, "badge-clean")])),
+      issuer ? el("p", { class: "supply-facts" }, issuerNote(issuer)) : null,
       el("dl", { class: "facts supply-facts" },
         row(WATCH_LABELS.mint, yesNo(r.can_mint)),
         solana ? null : row(WATCH_LABELS.pause, yesNo(r.can_pause)),
@@ -532,12 +537,14 @@ async function renderToken(chain, address) {
   const proof = w?.link || (Array.isArray(s?.links) && s.links.length >= 3 ? s.links[2] : null);
   const checked = s?.checked_on || w?.checked_on;
   const solana = t.chain === "solana";
+  const issuer = issuerOf(t);
 
   show(
     el("article", { class: "claim" },
       el("p", {}, el("a", { href: "#/" }, "Back to today's check")),
       el("h1", {}, t.name, el("span", { class: "muted" }, ` ${t.symbol}`)),
-      el("p", {}, el("span", { class: "chip" }, t.chain), typeof m.rank === "number" ? el("span", { class: "chip" }, `Rank #${m.rank}`) : null),
+      el("p", {}, el("span", { class: "chip" }, t.chain), typeof m.rank === "number" ? el("span", { class: "chip" }, `Rank #${m.rank}`) : null,
+        issuer ? el("span", { class: "chip" }, "Issuer-backed") : null),
       el("div", { class: "stats" },
         stat(formatUsd(m.price), "price"),
         stat(formatChange(m.change_24h), "change in 24 hours"),
@@ -563,6 +570,7 @@ async function renderToken(chain, address) {
       el("h2", {}, "Contract controls"),
       w
         ? el("div", {},
+            issuer ? el("p", {}, issuerNote(issuer)) : null,
             el("p", { class: "flags" }, flags.length
               ? flags.map((f) => el("span", { class: "badge badge-power", title: WATCH_HELP[f] ?? "" }, f))
               : [el("span", { class: "badge badge-clean", title: WATCH_HELP[WATCH_LABELS.clean] }, WATCH_LABELS.clean)]),
@@ -585,39 +593,25 @@ async function renderToken(chain, address) {
         safeHttpsUrl(proof) ? row("Proof", externalLink(proof, `View contract on ${siteName(proof)}`)) : null,
         checked ? row("Read on", formatDate(checked)) : null),
       el("p", { class: "muted small" }, "Market figures are from the day of the check and change all the time."),
+      el("p", {}, el("a", { href: "#/corrections" }, "Report an error about this token")),
       disclaimer(),
     ),
   );
 }
 
-function renderCorrections() {
-  show(
-    el("section", { class: "method" },
-      el("h1", {}, "Corrections and replies"),
-      el("p", {}, "Every result has a link at the bottom of its page to report an error, send a reply from the project, or ask for the page to be taken down."),
-      el("ul", {},
-        el("li", {}, "A correction or takedown request takes the page off the site at once, until it has been checked."),
-        el("li", {}, "A project's reply is shown next to the result once it has been checked."),
-        el("li", {}, "Your name and email are only used to answer your request. They are never published."),
-      ),
-      disclaimer(),
-      el("p", {}, el("a", { href: "#/" }, "Go to all results")),
-    ),
-  );
-}
+let lastPage = "#/";
 
-async function renderCorrect(slug) {
-  const c = await getJson(`/api/claims/${encodeURIComponent(slug)}`);
-  if (!c) return renderNotFound();
+function correctionForm({ slug, page }) {
   const kind = el("select", { id: "kind", name: "kind" },
     el("option", { value: "correction" }, "Something on this page is wrong"),
+    el("option", { value: "reply" }, slug ? "A reply from the project to show next to the result" : "A reply or a question"),
     el("option", { value: "takedown" }, "Please take this page down"),
-    el("option", { value: "reply" }, "A reply from the project to show next to the result"),
   );
   const relation = el("select", { id: "relation", name: "relation" },
-    el("option", { value: "project" }, "I speak for this project"),
-    el("option", { value: "other" }, "I don't speak for this project"),
+    el("option", { value: "project" }, "I speak for the project"),
+    el("option", { value: "other" }, "I don't speak for the project"),
   );
+  const where = slug ? null : el("input", { id: "page", name: "page", type: "text", maxlength: "180", value: page || "#/" });
   const name = el("input", { id: "name", name: "name", type: "text", maxlength: "120", autocomplete: "name" });
   const email = el("input", { id: "email", name: "email", type: "email", maxlength: "254", autocomplete: "email" });
   const message = el("textarea", { id: "message", name: "message", maxlength: "4000" });
@@ -626,15 +620,16 @@ async function renderCorrect(slug) {
   const send = el("button", { type: "button", class: "primary" }, "Send");
   send.addEventListener("click", async () => {
     send.setAttribute("disabled", "disabled");
+    const body = { kind: kind.value, relation: relation.value, name: name.value, email: email.value,
+      message: message.value, website: trap.value };
+    if (slug) body.slug = slug;
+    else body.page = /^#\/[A-Za-z0-9/_.-]{0,180}$/.test(where.value.trim()) ? where.value.trim() : "#/";
     try {
       const resp = await fetch("/api/corrections", {
         method: "POST",
         credentials: "omit",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          slug: c.slug, kind: kind.value, relation: relation.value,
-          name: name.value, email: email.value, message: message.value, website: trap.value,
-        }),
+        body: JSON.stringify(body),
       });
       const data = await resp.json().catch(() => null);
       if (resp.ok) {
@@ -651,22 +646,48 @@ async function renderCorrect(slug) {
       send.removeAttribute("disabled");
     }
   });
+  return [
+    el("form", { class: "correction", novalidate: "novalidate" },
+      el("label", { for: "kind" }, "What is this about?"), kind,
+      where ? el("label", { for: "page" }, "Which page? (filled in with the page you came from)") : null, where,
+      el("label", { for: "relation" }, "Who are you?"), relation,
+      el("label", { for: "name" }, "Your name"), name,
+      el("label", { for: "email" }, "Your email"), email,
+      el("label", { for: "message" }, "Your message (what is wrong, with a link that shows the right figure if you can)"), message,
+      el("div", { class: "trap", "aria-hidden": "true" }, el("label", { for: "website" }, "Leave this empty"), trap),
+      el("p", {}, send),
+    ),
+    result,
+  ];
+}
+
+function renderCorrections() {
+  const claim = lastPage.match(/^#\/claim\/([a-z0-9-]{3,80})$/);
+  show(
+    el("section", { class: "method" },
+      el("h1", {}, "Report an error, reply, or ask for a page to be taken down"),
+      el("p", {}, "Use this form for anything on the site: a result, a token profile, the supply check or the token watch. If you came here from a page, it's filled in below."),
+      el("ul", {},
+        el("li", {}, "A correction or takedown request about a result takes that result off the site at once, until it has been checked."),
+        el("li", {}, "A project's reply is shown next to the result once it has been checked."),
+        el("li", {}, "Your name and email are only used to answer you. They are never published."),
+      ),
+      correctionForm(claim ? { slug: claim[1] } : { page: lastPage }),
+      disclaimer(),
+    ),
+  );
+}
+
+async function renderCorrect(slug) {
+  const c = await getJson(`/api/claims/${encodeURIComponent(slug)}`);
+  if (!c) return renderNotFound();
   show(
     el("section", {},
       el("p", {}, el("a", { href: `#/claim/${encodeURIComponent(c.slug)}` }, "Back to the result")),
       el("h1", {}, "Report an error or reply"),
       el("p", {}, `About: ${c.project_name}, ${c.metric_label}.`),
       el("p", { class: "muted" }, "A correction or takedown request takes the page off the site straight away until it has been checked. Your name and email are only used to answer you and are never published."),
-      el("form", { class: "correction", novalidate: "novalidate" },
-        el("label", { for: "kind" }, "What is this about?"), kind,
-        el("label", { for: "relation" }, "Who are you?"), relation,
-        el("label", { for: "name" }, "Your name"), name,
-        el("label", { for: "email" }, "Your email"), email,
-        el("label", { for: "message" }, "Your message (what is wrong, with a link that shows the right figure if you can)"), message,
-        el("div", { class: "trap", "aria-hidden": "true" }, el("label", { for: "website" }, "Leave this empty"), trap),
-        el("p", {}, send),
-      ),
-      result,
+      correctionForm({ slug: c.slug }),
     ),
   );
 }
@@ -681,6 +702,7 @@ function renderError() {
 
 async function route() {
   const r = parseRoute(window.location.hash);
+  if (r.name !== "corrections" && r.name !== "correct" && r.name !== "not_found") lastPage = window.location.hash || "#/";
   try {
     if (r.name === "list") await renderList();
     else if (r.name === "claim") await renderClaim(r.slug);

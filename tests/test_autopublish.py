@@ -304,3 +304,40 @@ def sqlite3_columns(path):
         return conn.execute("PRAGMA table_info(claims)").fetchall()
     finally:
         conn.close()
+
+
+def page_body(page, kind="correction"):
+    body = request_body("unused", kind=kind)
+    body.pop("slug")
+    body["page"] = page
+    return body
+
+
+@pytest.mark.parametrize("kind", ["correction", "takedown", "reply"])
+def test_request_about_any_page_lands_in_admin(client, auth, kind):
+    page = "#/token/ethereum/0x" + "1" * 40
+    r = client.post("/api/corrections", json=page_body(page, kind))
+    assert r.status_code == 202 and r.json()["hidden"] is False
+    (req,) = client.get("/api/admin/corrections", headers=auth).json()["items"]
+    assert req["page"] == page and req["claim_id"] is None and req["kind"] == kind
+    assert client.post(f"/api/admin/corrections/{req['id']}/close", json={}, headers=auth).status_code == 200
+    assert client.get("/api/admin/corrections", headers=auth).json()["items"] == []
+
+
+def test_request_without_page_goes_to_the_site(client, auth):
+    body = page_body("")
+    assert client.post("/api/corrections", json=body).status_code == 202
+    (req,) = client.get("/api/admin/corrections", headers=auth).json()["items"]
+    assert req["page"] == "#/"
+
+
+@pytest.mark.parametrize("page", ["https://evil.example", "#/<script>", "javascript:alert(1)", "#/" + "a" * 200])
+def test_request_page_must_be_a_site_page(client, page):
+    assert client.post("/api/corrections", json=page_body(page)).status_code == 422
+
+
+def test_result_request_records_its_page(client, auth):
+    c = create(client, auth)
+    client.post("/api/corrections", json=request_body(c["slug"], kind="reply"))
+    (req,) = client.get("/api/admin/corrections", headers=auth).json()["items"]
+    assert req["page"] == f"#/claim/{c['slug']}"

@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS run_summary (
 -- Never shown publicly. The email is only used to answer the request.
 CREATE TABLE IF NOT EXISTS correction_requests (
     id          BIGSERIAL PRIMARY KEY,
-    claim_id    BIGINT NOT NULL,
+    claim_id    BIGINT,                         -- empty for a request about another page, such as a token profile
+    page        TEXT NOT NULL DEFAULT '',       -- the page the request was sent from, for example #/token/ethereum/0x...
     kind        TEXT NOT NULL CHECK (kind IN ('correction', 'takedown', 'reply')),
     relation    TEXT NOT NULL CHECK (relation IN ('project', 'other')),
     name        TEXT NOT NULL,

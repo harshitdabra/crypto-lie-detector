@@ -297,16 +297,33 @@ export function worthALook(tokens, size = 5) {
   const list = Array.isArray(tokens) ? tokens : [];
   const notCirculating = list
     .map((t) => ({ t, p: supplyPicture(t.market) }))
-    .filter(({ t, p }) => p && p.remainingPct >= 30 && isLarge(t))
+    .filter(({ t, p }) => p && p.remainingPct >= 30 && isLarge(t) && !issuerOf(t))
     .sort((a, b) => b.p.remainingPct - a.p.remainingPct || capOf(b.t) - capOf(a.t))
     .slice(0, size);
   const mintByOneWallet = list
+    .filter((t) => !issuerOf(t))
     .filter((t) => t.watch?.can_mint === true && t.watch?.controller === "wallet" && t.chain !== "solana")
     .sort((a, b) => capOf(b) - capOf(a))
     .slice(0, size);
   const changeable = list
-    .filter((t) => t.watch?.upgradeable === true)
+    .filter((t) => t.watch?.upgradeable === true && !issuerOf(t))
     .sort((a, b) => capOf(b) - capOf(a))
     .slice(0, size);
   return { notCirculating, mintByOneWallet, changeable };
+}
+
+export const ISSUER_TOKENS = Object.freeze({
+  "ethereum:0x68749665ff8d2d112fa859aa293f07a622782f38": { issuer: "Tether", backing: "physical gold" },
+  "ethereum:0x45804880de22913dafe09f4980848ece6ecbaf78": { issuer: "Paxos", backing: "physical gold" },
+  "ethereum:0xdac17f958d2ee523a2206206994597c13d831ec7": { issuer: "Tether", backing: "US dollar reserves" },
+  "ethereum:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": { issuer: "Circle", backing: "US dollar reserves" },
+});
+
+export function issuerOf(t) {
+  return ISSUER_TOKENS[tokenKey(t?.chain, t?.token_address)] ?? null;
+}
+
+export function issuerNote(info) {
+  return `Issued by ${info.issuer} and backed by ${info.backing}. The issuer creates tokens when people buy, ` +
+    "removes them when they redeem, and can update the contract. These controls are how tokens like this are normally run.";
 }

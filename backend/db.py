@@ -132,6 +132,8 @@ class Database:
             conn.execute("ALTER TABLE supply_checks ADD COLUMN IF NOT EXISTS contracts TEXT NOT NULL DEFAULT '[]'")
             conn.execute("ALTER TABLE supply_checks ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT '{}'")
             conn.execute("ALTER TABLE token_watch ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT '{}'")
+            conn.execute("ALTER TABLE correction_requests ADD COLUMN IF NOT EXISTS page TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE correction_requests ALTER COLUMN claim_id DROP NOT NULL")
             for name, ddl in self._ADDED_COLUMNS:
                 conn.execute(f"ALTER TABLE claims ADD COLUMN IF NOT EXISTS {name} {ddl}")
             row = conn.execute(
@@ -146,6 +148,9 @@ class Database:
                 conn.execute("ALTER TABLE supply_checks ADD COLUMN contracts TEXT NOT NULL DEFAULT '[]'")
             if "market" not in supply_cols:
                 conn.execute("ALTER TABLE supply_checks ADD COLUMN market TEXT NOT NULL DEFAULT '{}'")
+            request_cols = {r[1] for r in conn.execute("PRAGMA table_info(correction_requests)").fetchall()}
+            if "page" not in request_cols:
+                conn.execute("ALTER TABLE correction_requests ADD COLUMN page TEXT NOT NULL DEFAULT ''")
             watch_cols = {r[1] for r in conn.execute("PRAGMA table_info(token_watch)").fetchall()}
             if "market" not in watch_cols:
                 conn.execute("ALTER TABLE token_watch ADD COLUMN market TEXT NOT NULL DEFAULT '{}'")
