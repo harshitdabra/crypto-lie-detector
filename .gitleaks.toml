@@ -6,9 +6,10 @@
 useDefault = true
 
 [allowlist]
-description = "Public token contract addresses"
+description = "Public token contract addresses (40 hex characters; keys are longer)"
 paths = ['''^data/watchlist\.json$''']
 regexes = [
   '''^TCFLL5dx5ZJdKnWuesXxi1VPwjLVmWZZy9$''',
   '''^pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn$''',
+  '''^0x[0-9a-fA-F]{40}$''',
 ]
