@@ -416,11 +416,16 @@ function yesNo(value) {
   return value ? "Yes" : "No";
 }
 
+// Exchanges, bridges and staking contracts are single accounts that hold tokens for many people.
+function topHolders(pct) {
+  return typeof pct === "number" ? `${pct.toFixed(1)}% (exchanges, bridges and staking contracts count as accounts)` : null;
+}
+
 function watchCard(r) {
   const flags = watchFlags(r);
   const ctx = classifyToken(r, r);
   const solana = r.chain === "solana";
-  const top10 = typeof r.top10_pct === "number" ? `${r.top10_pct.toFixed(1)}%` : null;
+  const top10 = topHolders(r.top10_pct);
   return el("li", { class: "supply-card" },
     el("details", {},
       el("summary", {},
@@ -585,7 +590,7 @@ async function renderToken(chain, address) {
             el("dl", { class: "facts" },
               row(solana ? "Who can create or freeze tokens" : "Who controls the contract", controllerLabel(w.controller, w.chain)),
               w.controller_address ? row("Controller address", el("code", {}, w.controller_address)) : null,
-              typeof w.top10_pct === "number" ? row("Top 10 accounts hold", `${w.top10_pct.toFixed(1)}%`) : null),
+              topHolders(w.top10_pct) ? row("Top 10 accounts hold", topHolders(w.top10_pct)) : null),
             el("p", { class: "muted small" }, "A control in the code shows what the contract can do, not whether it will be used."))
         : el("p", { class: "muted" }, "This contract wasn't read for admin controls today."),
 

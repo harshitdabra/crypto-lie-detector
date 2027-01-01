@@ -6,10 +6,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..config import Settings
+from ..config import Settings, holder_api_for
 from ..measure import tron
 from ..measure.dispatch import Readers
-from ..measure.evm import MeasureError
+from ..measure.evm import SEL_BALANCE_OF, SEL_TOTAL_SUPPLY, MeasureError
+from ..net import FetchError, get_json
+
+HOLDER_AGREE_PCT = 1.0  # balances can move between the list and the on-chain read
+ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 # 4-byte function selectors (first 4 bytes of the keccak-256 of the signature), checked in tests.
 MINT_SELECTORS = ("40c10f19", "a0712d68", "449a52f8", "cc872b66")  # mint(address,uint256), mint(uint256), mintTo, issue
@@ -137,7 +141,58 @@ def evm_powers(settings: Settings, readers: Readers, chain: str, token: str) -> 
             p.controller = "contract" if len(owner_code) > 2 else "wallet"
         except MeasureError:
             p.controller = "unknown"
+    if chain != "tron":
+        try:
+            p.top10_pct = evm_top10(settings, readers, chain, address)
+        except MeasureError:
+            p.notes.append("largest holders could not be read")
     return p
+
+
+def _word(settings: Settings, readers: Readers, chain: str, token: str, data: str) -> int:
+    raw = _rpc(settings, readers, chain, "eth_call", [{"to": token, "data": data}, "latest"])
+    if not isinstance(raw, str) or not HEX_RE.match(raw) or len(raw) < 3:
+        raise MeasureError("unexpected RPC result")
+    return int(raw, 16)
+
+
+def evm_top10(settings: Settings, readers: Readers, chain: str, token: str) -> float | None:
+    """Share of supply held by the 10 largest accounts.
+
+    The explorer only says which accounts are largest. Each balance and the total supply are read
+    on-chain, and the share is dropped when any balance differs from the explorer's by more than
+    HOLDER_AGREE_PCT, which means the list is out of date.
+    """
+    base = holder_api_for(chain)
+    if not base:
+        return None
+    try:
+        data = get_json(f"{base}/api/v2/tokens/{token}/holders", 20.0, 3_000_000, readers.http)
+    except FetchError as exc:
+        raise MeasureError("holder list failed") from exc
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        raise MeasureError("empty holder list")
+    holders: list[tuple[str, int]] = []
+    for item in items[:10]:
+        try:
+            addr, listed = item["address"]["hash"], int(item["value"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MeasureError("unexpected holder list") from exc
+        if not isinstance(addr, str) or not ADDRESS_RE.match(addr) or listed < 0:
+            raise MeasureError("unexpected holder list")
+        holders.append((addr.lower(), listed))
+    supply = _word(settings, readers, chain, token, SEL_TOTAL_SUPPLY)
+    if supply <= 0:
+        return None
+    top = 0
+    for addr, listed in holders:
+        onchain = _word(settings, readers, chain, token, SEL_BALANCE_OF + addr[2:].rjust(64, "0"))
+        high = max(onchain, listed)
+        if high and abs(onchain - listed) / high * 100 > HOLDER_AGREE_PCT:
+            raise MeasureError("holder list out of date")
+        top += onchain
+    return round(min(top / supply * 100, 100.0), 2)
 
 
 def solana_powers(settings: Settings, readers: Readers, mint: str) -> Powers:
