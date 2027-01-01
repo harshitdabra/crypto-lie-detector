@@ -17,6 +17,15 @@ class NotMeasurable(Exception):
     """The claim can't be read automatically (manual metric or no endpoint set)."""
 
 
+class NodesDisagree(MeasureError):
+    """Two public nodes answered with figures too far apart to trust either one."""
+
+
+# Two nodes read a moment apart can be a block or two apart, so a tiny gap is allowed.
+NODE_AGREE_PCT = 0.1
+ONCHAIN = "onchain"
+
+
 @dataclass
 class Readers:
     rpc: Transport = evm._http_transport
@@ -37,6 +46,8 @@ def measure(claim: dict[str, Any], settings: Settings, readers: Readers | None =
     metric = claim["metric"]
     chain = claim["chain"]
     timeout = settings.rpc_timeout_seconds
+    if metric == "listed_circulating":
+        raise NotMeasurable("this figure comes from two market listings and is read during the daily run")
     if metric == "manual":
         raise NotMeasurable("this claim uses a manual metric; send measured_value with an edit instead")
     if metric == "tvl_usd":
@@ -60,6 +71,43 @@ def measure(claim: dict[str, Any], settings: Settings, readers: Readers | None =
         except MeasureError as exc:
             last = exc
     raise last if last else MeasureError("RPC request failed")
+
+
+def measure_checked(
+    claim: dict[str, Any], settings: Settings, readers: Readers | None = None,
+) -> tuple[float, str]:
+    """A reading plus how it was confirmed.
+
+    For on-chain figures the same number is read from a second, separate public node:
+    "agreed" when both gave it, "second_missing" when only one answered, "single" when only
+    one node is set up at all. Figures read from a data service come back as "service".
+    """
+    readers = readers or Readers()
+    metric, chain = claim["metric"], claim["chain"]
+    if metric in ("manual", "tvl_usd", "listed_circulating") or metric in flows.METRICS:
+        return measure(claim, settings, readers), "service"
+    urls = settings.rpc_urls_for(chain)
+    if not urls:
+        raise NotMeasurable(f"no RPC endpoint is set for chain '{chain}'")
+    timeout = settings.rpc_timeout_seconds
+    values: list[float] = []
+    last: MeasureError | None = None
+    for url in urls:
+        try:
+            values.append(_read_onchain(url, metric, chain, claim, timeout, readers))
+        except MeasureError as exc:
+            last = exc
+        if len(values) == 2:
+            break
+    if not values:
+        raise last if last else MeasureError("RPC request failed")
+    if len(values) == 1:
+        return values[0], "single" if len(urls) == 1 else "second_missing"
+    a, b = values
+    top = max(abs(a), abs(b))
+    if top and abs(a - b) / top * 100 > NODE_AGREE_PCT:
+        raise NodesDisagree("two public nodes gave different figures")
+    return a, "agreed"
 
 
 def _read_onchain(url: str, metric: str, chain: str, claim: dict[str, Any], timeout: float, readers: Readers) -> float:

@@ -213,7 +213,7 @@ async function renderClaim(slug) {
         row("Chain", c.chain),
         row(listed ? "Listed" : "Claimed", formatClaimed(c.claimed_value, c.claim_bound) + unit +
           (typeof c.claimed_value === "number" ? ` (${formatCompact(c.claimed_value)})` : "")),
-        row(listed ? "On-chain" : "Measured", typeof c.measured_value === "number" ? withCompact(c.measured_value, c.metric_unit) : formatNumber(c.measured_value)),
+        row(listed ? "On-chain" : c.metric === "listed_circulating" ? "Listed figure" : "Measured", typeof c.measured_value === "number" ? withCompact(c.measured_value, c.metric_unit) : formatNumber(c.measured_value)),
         row("Gap", formatPct(c.deviation_pct)),
         row("Measured on", formatDate(c.measured_at)),
         typeof c.confirm_value === "number" ? row("Second reading", `${withCompact(c.confirm_value, c.metric_unit)} on ${formatDate(c.confirm_at)}`) : null,
@@ -227,7 +227,8 @@ async function renderClaim(slug) {
       el("ul", {},
         el("li", {}, externalLink(c.source_url, listed ? `Listed figure on ${host(c.source_url)}` : "Where the claim was made")),
         evidence.filter((link) => link !== c.source_url).map((link, i) => el("li", {},
-          externalLink(link, listed ? (i === 0 ? `Listed figure on ${host(link)}` : `Contract on ${host(link)}`) : `On-chain record ${i + 1}`))),
+          externalLink(link, c.metric === "listed_circulating" ? `Listed figure on ${host(link)}`
+            : listed ? (i === 0 ? `Listed figure on ${host(link)}` : `Contract on ${host(link)}`) : `On-chain record ${i + 1}`))),
       ),
       el("h2", {}, "Project reply"),
       el("p", { class: "muted" }, REPLY_LABELS[c.reply_status] ?? ""),
@@ -263,6 +264,8 @@ async function renderMethod() {
         el("li", {}, "Claims come from news stories and from projects' own official pages: their blog and governance forum, but only on the website their market listing gives, and only forum posts by the forum's own staff. Reposts, social posts and aggregators are not used. Every result links to the exact post."),
         el("li", {}, "Claims about fees, revenue or trading volume are only checked when they name a time window, such as \"monthly revenue\" or \"in the past 24 hours\". They are compared with a public DeFi data tracker for the same window and are reviewed by hand before they go public."),
         el("li", {}, "The same number is read on-chain, using the fairest reading of the claim. Words like \"over\" or \"capped at\" are read as a floor or a ceiling."),
+        el("li", {}, "Each on-chain figure is read from two separate public nodes. If they give different numbers the claim is dropped, and if only one answers the result waits for a person."),
+        el("li", {}, "Claims about circulating supply are compared with the figure two public market-data listings show, and only when the two listings agree within 1%."),
         el("li", {}, "Every day, the maximum and total supply that two public market-data listings show for the top coins is also compared with the supply in the token contract. A figure is only used when both listings agree."),
         el("li", {}, "Every day, the contract of each checked token is also read to see what it can do (create new tokens, pause transfers, block wallets, change its code) and who controls it. This is shown on the Token watch page, without any verdict."),
         el("li", {}, "Before any control is highlighted, each token is sorted by type: stablecoin, issuer-backed or tokenized asset, wrapped or staked token, exchange token, or a contract run by a multisig or governance. For these, controls like minting or upgrades are how the token normally works, so they are described as such and never put in a highlighted list. Tokens whose controls can't be read clearly are looked at by hand first."),
@@ -273,7 +276,7 @@ async function renderMethod() {
         ? "Results are published automatically only when they are clear-cut. All of these must be true:"
         : "Every new result is looked at by hand before it goes public, and only clear-cut ones are published. All of these must be true:"),
       el("ul", {},
-        el("li", {}, "The number is one direct reading from a token contract or wallet, not an estimate or a total from an outside tracker."),
+        el("li", {}, "The number is one direct reading from a token contract or wallet, confirmed by a second public node. The one exception is a circulating supply claim that matches what two listings agree on; a gap against listings is never published automatically."),
         el("li", {}, "The project's contract address comes from a public list and is checked on-chain, and the claim names an exact figure."),
         el("li", {}, "There is a link to the claim and a link to the on-chain record, so anyone can check both."),
         el("li", {}, `The gap is under ${maxGap}%. Bigger gaps are more often a reading mistake, so they are held back.`),

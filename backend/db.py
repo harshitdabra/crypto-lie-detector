@@ -124,7 +124,7 @@ class Database:
     _METRIC_CHECK = (
         "CHECK (metric IN ('manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap', "
         "'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd', "
-        "'fees_usd', 'revenue_usd', 'dex_volume_usd'))"
+        "'fees_usd', 'revenue_usd', 'dex_volume_usd', 'listed_circulating'))"
     )
 
     def _migrate(self, conn: Any) -> None:
@@ -139,7 +139,7 @@ class Database:
             row = conn.execute(
                 "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'claims_metric_check'"
             ).fetchone()
-            if row is None or "dex_volume_usd" not in row["def"]:
+            if row is None or "listed_circulating" not in row["def"]:
                 conn.execute("ALTER TABLE claims DROP CONSTRAINT IF EXISTS claims_metric_check")
                 conn.execute(f"ALTER TABLE claims ADD CONSTRAINT claims_metric_check {self._METRIC_CHECK}")
         else:

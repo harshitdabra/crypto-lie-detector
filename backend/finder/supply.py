@@ -36,7 +36,7 @@ from ..measure.evm import MeasureError
 from ..verdict import compute_verdict, MATCHES
 from .autolist import verify_contract
 from .pipeline import CHAIN_NAMES, claim_slug, fmt, summary_text
-from .registry import Project
+from .registry import Project, listing_key
 
 AGREE_PCT = 1.0
 # Standard burn addresses. Listings usually leave out tokens sent there; a contract's total supply counts them.
@@ -78,7 +78,7 @@ def _num(value: Any) -> float | None:
 
 
 def _key(symbol: str, name: str) -> tuple[str, str]:
-    return symbol.upper(), re.sub(r"[^a-z0-9]", "", name.lower())
+    return listing_key(symbol, name)
 
 
 def parse_listings(rows: Any) -> list[Listing]:
@@ -185,6 +185,33 @@ def board_rows(findings: list[Finding], today: date) -> list[dict[str, Any]]:
         })
     rows.sort(key=lambda r: (r["name"].lower(), r["chain"]))
     return rows
+
+
+def circulating_index(top_rows: Any, second_rows: Any, top_urls: list[str], second_base: str) -> dict:
+    """Circulating supply each listing shows, for coins found once in both, with links to both records."""
+    second: dict[tuple[str, str], dict | None] = {}
+    for r in second_rows if isinstance(second_rows, list) else []:
+        if isinstance(r, dict) and isinstance(r.get("symbol"), str) and isinstance(r.get("name"), str):
+            k = _key(r["symbol"], r["name"].strip())
+            second[k] = None if k in second else r
+    out: dict[tuple[str, str], dict] = {}
+    seen: set[tuple[str, str]] = set()
+    for r in top_rows if isinstance(top_rows, list) else []:
+        if not (isinstance(r, dict) and isinstance(r.get("symbol"), str) and isinstance(r.get("name"), str)
+                and isinstance(r.get("id"), str)):
+            continue
+        k = _key(r["symbol"], r["name"].strip())
+        if k in seen:
+            out.pop(k, None)
+            continue
+        seen.add(k)
+        other = second.get(k)
+        first_fig, second_fig = _num(r.get("circulating_supply")), _num((other or {}).get("circulating_supply"))
+        if other is None or first_fig is None or second_fig is None or not isinstance(other.get("id"), str):
+            continue
+        links = [link for link in (coin_link(top_urls, r["id"]), second_link(second_base, other["id"])) if link]
+        out[k] = {"first": first_fig, "second": second_fig, "links": links}
+    return out
 
 
 def coin_link(top_urls: list[str], coin_id: str) -> str | None:

@@ -128,12 +128,21 @@ def load_token_lists(urls: list[str], getter: GetBytes = get_bytes) -> tuple[lis
     return out, failed
 
 
+def listing_key(symbol: str, name: str) -> tuple[str, str]:
+    return symbol.upper(), re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 @dataclass
 class Registry:
     watchlist: list[Project] = field(default_factory=list)
     tokens: list[Project] = field(default_factory=list)
     tvl_protocols: list[dict[str, str]] = field(default_factory=list)
     verified: dict = field(default_factory=dict)  # on-chain contract checks already done this run
+    # circulating supply from two listings, by listing_key: {"first", "second", "links"}
+    circulating: dict = field(default_factory=dict)
+
+    def listed_circulating(self, project: Project) -> dict | None:
+        return self.circulating.get(listing_key(project.symbol, project.name))
 
     def project_for(self, symbol: str | None, sentence: str) -> Project | None:
         """The one project the sentence is about, or None when it isn't clear."""

@@ -1,7 +1,8 @@
 """Rules for publishing a claim with no person in the loop.
 
 A claim found by the automatic finder goes public by itself only when the
-result is clear-cut: one direct on-chain reading, high confidence, a link to
+result is clear-cut: one direct on-chain reading (or a match with a figure two
+separate listings agree on), high confidence, a link to
 the on-chain record, neutral wording, and, for any result that isn't a match,
 a second reading on a later day that gives the same verdict. Anything else
 stays private. Nothing here is ever deleted; a held claim simply isn't shown.
@@ -15,7 +16,7 @@ from datetime import date
 from typing import Any
 
 from .config import Settings
-from .verdict import CANNOT_VERIFY, DOES_NOT_MATCH, PARTLY_MATCHES, compute_verdict
+from .verdict import CANNOT_VERIFY, DOES_NOT_MATCH, MATCHES, PARTLY_MATCHES, compute_verdict
 from .wording import find_blocked_words
 
 # One read of one number from a contract or wallet. Sums of several wallets are
@@ -24,6 +25,10 @@ DIRECT_METRICS = frozenset({
     "erc20_total_supply", "erc20_cap", "erc20_balance",
     "spl_total_supply", "spl_balance", "native_balance",
 })
+
+# A figure two separate listings agree on. Only a match goes out by itself: a listed figure can't be
+# read again on-chain later, so a gap always waits for a person.
+TWO_LISTING_METRICS = frozenset({"listed_circulating"})
 
 # Results that say a figure is off need a second, later reading that agrees.
 NEEDS_SECOND_READING = frozenset({PARTLY_MATCHES, DOES_NOT_MATCH})
@@ -81,9 +86,12 @@ def hold_reasons(claim: dict[str, Any], settings: Settings, today: date | None =
         out.append("hidden after a correction request")
     if claim.get("confidence") != "high":
         out.append("confidence is not high")
-    if claim.get("metric") not in DIRECT_METRICS:
-        out.append("not a single direct on-chain reading")
     verdict = claim.get("verdict")
+    listed = claim.get("metric") in TWO_LISTING_METRICS
+    if listed and verdict not in (MATCHES, CANNOT_VERIFY):
+        out.append("a gap against listed figures, which no later on-chain reading can confirm")
+    elif not listed and claim.get("metric") not in DIRECT_METRICS:
+        out.append("not a single direct on-chain reading")
     if verdict == CANNOT_VERIFY or claim.get("deviation_pct") is None:
         out.append("no clear result")
     if claim.get("claimed_value") is None or claim.get("measured_value") is None:
@@ -111,7 +119,7 @@ def hold_reasons(claim: dict[str, Any], settings: Settings, today: date | None =
         out.append("claim date is in the future")
     if claim.get("reply_status") in ("awaiting_reply", "replied"):
         out.append("you contacted the project, so it follows the reply window")
-    if verdict in NEEDS_SECOND_READING:
+    if verdict in NEEDS_SECOND_READING and not listed:
         if claim.get("confirm_value") is None:
             out.append(WAITING_FOR_SECOND)
         elif not second_reading_agrees(claim, settings):

@@ -225,6 +225,17 @@ def run(
         except MeasureError:
             report.errors.append("TVL protocol list failed to load")
 
+    if supply_url is None:
+        supply_url = next(iter(env_list("SUPPLY_CHECK_URL")), None)
+    second_rows: Any = None
+    if supply_url and top_rows:
+        try:
+            second_rows = get_json(supply_url, 60.0, 40_000_000, readers.http)
+        except FetchError:
+            report.lists_failed += 1
+        if second_rows is not None:
+            registry.circulating = supply.circulating_index(top_rows, second_rows, top_coin_urls, supply_url)
+
     items, report.feeds_failed = fetch_recent(feeds, max_age_days, now, readers.http)
     official_count = int(os.environ.get("OFFICIAL_SOURCE_COINS", "60") or 0)
     if official_count > 0 and (top_rows or registry.tvl_protocols):
@@ -256,14 +267,7 @@ def run(
                 continue
             store(outcome.payload, api, known, report)
 
-    if supply_url is None:
-        supply_url = next(iter(env_list("SUPPLY_CHECK_URL")), None)
     if supply_url and top_rows:
-        try:
-            second_rows = get_json(supply_url, 60.0, 40_000_000, readers.http)
-        except FetchError:
-            second_rows = None
-            report.lists_failed += 1
         if second_rows is not None:
             supply_projects = autolist.build_projects(autolist.parse_top(top_rows), platforms or [], supply_size)
             multi = autolist.multi_chain(autolist.parse_top(top_rows), platforms or [], supply_size)

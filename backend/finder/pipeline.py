@@ -16,7 +16,7 @@ from typing import Any
 
 from ..config import Settings
 from ..measure import flows
-from ..measure.dispatch import NotMeasurable, Readers, measure
+from ..measure.dispatch import NodesDisagree, NotMeasurable, Readers, measure_checked
 from ..measure.evm import MeasureError
 from ..verdict import deviation_pct
 from .autolist import verify_contract
@@ -31,6 +31,7 @@ CHAIN_NAMES = {
 LABELS = {
     "total_supply": "Total supply",
     "max_supply": "Maximum supply",
+    "circulating_supply": "Circulating supply",
     "total_burned": "Tokens burned in total",
     "treasury": "Held in treasury",
     "tvl": "Total value locked",
@@ -40,6 +41,7 @@ LABELS = {
 }
 FLOW_WORDS = {"fees": "fees paid by users", "revenue": "revenue kept by the protocol", "volume": "trading volume"}
 LEVELS = {3: "high", 2: "medium", 1: "low"}
+LISTINGS_AGREE_PCT = 1.0
 
 
 @dataclass(frozen=True)
@@ -95,12 +97,16 @@ def summary_text(claimed: float, measured: float, bound: str, unit: str, on: dat
     return f"{lead}, {gap:.1f}% {side} the stated {fmt(claimed)}{u}."
 
 
-def _read(claim: dict[str, Any], settings: Settings, readers: Readers) -> float:
-    return measure(claim, settings, readers)
+def _read(claim: dict[str, Any], settings: Settings, readers: Readers, nodes: list[str] | None = None) -> float:
+    value, how = measure_checked(claim, settings, readers)
+    if nodes is not None:
+        nodes.append(how)
+    return value
 
 
-def _sum_balances(base: dict[str, Any], holders: tuple[str, ...], settings: Settings, readers: Readers) -> float:
-    return sum(_read({**base, "holder_address": h}, settings, readers) for h in holders)
+def _sum_balances(base: dict[str, Any], holders: tuple[str, ...], settings: Settings, readers: Readers,
+                  nodes: list[str] | None = None) -> float:
+    return sum(_read({**base, "holder_address": h}, settings, readers, nodes) for h in holders)
 
 
 def build(
@@ -121,6 +127,7 @@ def build(
     project: Project | None = None
     base: dict[str, Any] = {}
     label = LABELS[cand.kind]
+    nodes: list[str] = []  # how each on-chain reading was confirmed
 
     if cand.kind in ("fees", "revenue", "volume"):
         if not cand.usd or cand.period not in flows.FIELDS:
@@ -166,6 +173,33 @@ def build(
         )
         display = name
         label_symbol = slugify(name)
+    elif cand.kind == "circulating_supply":
+        if cand.usd:
+            return skip("dollar figure for tokens; only token counts are compared")
+        project = registry.project_for(cand.symbol, cand.sentence)
+        if project is None:
+            return skip("project or token not clear")
+        symbol = cand.symbol or project.symbol
+        if symbol.upper() != project.symbol.upper():
+            return skip("symbol doesn't match the project's token")
+        listed = registry.listed_circulating(project)
+        if listed is None or len(listed["links"]) < 2:
+            return skip("circulating supply not in both listings")
+        first, second = listed["first"], listed["second"]
+        if abs(first - second) / max(first, second) * 100 > LISTINGS_AGREE_PCT:
+            return skip("the two listings show different circulating supply")
+        measured = first
+        base = {"metric": "listed_circulating", "chain": project.chain or "multi-chain"}
+        unit = symbol
+        display = project.name
+        label_symbol = project.symbol
+        evidence += [link for link in listed["links"] if link not in evidence]
+        method = (
+            f"Automatic check on {today.isoformat()}: took the circulating supply of {symbol} from two separate "
+            f"public market-data listings and used it only because the two agree within "
+            f"{LISTINGS_AGREE_PCT:g}%. Listings decide for themselves which wallets count as locked, so a "
+            f"circulating figure is less exact than a contract reading.{note}"
+        )
     else:
         if cand.usd:
             return skip("dollar figure for tokens; only token counts are compared")
@@ -196,9 +230,11 @@ def build(
             what = "total supply"
             if cand.kind == "max_supply" and not solana:
                 try:
-                    measured = _read({**base, "metric": "erc20_cap"}, settings, readers)
+                    measured = _read({**base, "metric": "erc20_cap"}, settings, readers, nodes)
                     base["metric"] = "erc20_cap"
                     what = "hard cap set in the contract"
+                except NodesDisagree:
+                    return skip("two public nodes gave different figures")
                 except MeasureError:
                     cap_fallback = True
                 except NotMeasurable:
@@ -207,7 +243,9 @@ def build(
                 cap_fallback = True
             if base["metric"] != "erc20_cap":
                 try:
-                    measured = _read(base, settings, readers)
+                    measured = _read(base, settings, readers, nodes)
+                except NodesDisagree:
+                    return skip("two public nodes gave different figures")
                 except (NotMeasurable, MeasureError):
                     return skip("could not measure")
             if cap_fallback:
@@ -228,7 +266,9 @@ def build(
                 return skip("burns on Solana reduce supply and can't be read from one address")
             base = {"metric": "erc20_balance", "chain": chain, "token_address": token}
             try:
-                measured = _sum_balances(base, project.burn, settings, readers)
+                measured = _sum_balances(base, project.burn, settings, readers, nodes)
+            except NodesDisagree:
+                return skip("two public nodes gave different figures")
             except (NotMeasurable, MeasureError):
                 return skip("could not measure")
             base["holder_address"] = project.burn[0]
@@ -252,7 +292,9 @@ def build(
                 metric = "spl_balance" if solana else "erc20_balance"
                 base = {"metric": metric, "chain": chain, "token_address": held.token}
             try:
-                measured = _sum_balances(base, project.treasury, settings, readers)
+                measured = _sum_balances(base, project.treasury, settings, readers, nodes)
+            except NodesDisagree:
+                return skip("two public nodes gave different figures")
             except (NotMeasurable, MeasureError):
                 return skip("could not measure")
             base["holder_address"] = project.treasury[0]
@@ -270,6 +312,12 @@ def build(
                 link = settings.explorer_url_for(chain, addr)
                 if link and link not in evidence:
                     evidence.append(link)
+
+    level = confidence(project, cand, cap_fallback)
+    if "second_missing" in nodes:
+        level = "medium" if level == "high" else level  # only one node answered, so it waits for a person
+    elif nodes and all(how == "agreed" for how in nodes):
+        method += " The same figure was read from two separate public nodes."
 
     payload = {
         "origin": "auto",
@@ -289,7 +337,7 @@ def build(
         "metric_ref": base.get("metric_ref"),
         "method": method[:4000],
         "measured_value": measured,
-        "confidence": confidence(project, cand, cap_fallback),
+        "confidence": level,
         "verdict_summary": summary_text(cand.value, measured, bound, unit, today),
         "evidence_links": evidence[:10],
     }

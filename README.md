@@ -1,4 +1,6 @@
-# Crypto Lie Detector
+# Crypto Claim Check
+
+The repository is still named `crypto-lie-detector`, but the site shows the name Crypto Claim Check.
 
 Crypto projects and news reports share figures like "the supply is fixed at 1,000,000 tokens". This site takes the figure, reads the same number on-chain, and shows how close the two are, with links to both.
 
@@ -28,7 +30,7 @@ Settings are in `.env.example`. Adding and approving claims is done with `script
 
 ## Automatic checks
 
-A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured (supply, hard caps, total burns, treasury holdings, TVL, and fees, revenue or trading volume over a stated window such as "monthly revenue of $2M") and measures them. A few free news feeds are always read, plus any in `CLAIM_FEEDS`. It also reads each top project's own blog and governance forum (`backend/finder/official.py`, the top `OFFICIAL_SOURCE_COINS`, default 60), but only on the domain its market listing gives as its homepage: reposts, shared blogging hosts, social posts and aggregators are never read, and forum posts count only when the forum marks the writer as staff, a moderator or an admin. Every claim links to the exact post it came from. Fees, revenue and volume come from the same free DeFi data service as TVL (`TVL_API_URL`, no key), and like TVL they wait for review instead of publishing by themselves, because only one tracker reads them. The site then decides on its own what to publish (`backend/autopublish.py`). A result goes public by itself only if all of this is true:
+A daily job (`.github/workflows/find-claims.yml`) reads news feeds, spots claims that can be measured (supply, circulating supply, hard caps, total burns, treasury holdings, TVL, and fees, revenue or trading volume over a stated window such as "monthly revenue of $2M") and measures them. A few free news feeds are always read, plus any in `CLAIM_FEEDS`. It also reads each top project's own blog and governance forum (`backend/finder/official.py`, the top `OFFICIAL_SOURCE_COINS`, default 60), but only on the domain its market listing gives as its homepage: reposts, shared blogging hosts, social posts and aggregators are never read, and forum posts count only when the forum marks the writer as staff, a moderator or an admin. Every claim links to the exact post it came from. Fees, revenue and volume come from the same free DeFi data service as TVL (`TVL_API_URL`, no key), and like TVL they wait for review instead of publishing by themselves, because only one tracker reads them. Every on-chain figure is read from two separate public nodes: if they give different numbers the claim is dropped, and if only one answers the claim waits for review. A circulating supply claim is compared with the figure both market-data listings show, only when they agree within 1%, and only a match goes out by itself. The site then decides on its own what to publish (`backend/autopublish.py`). A result goes public by itself only if all of this is true:
 
 - it is one direct reading from a token contract or wallet (not a sum of wallets, not TVL)
 - confidence is high, which means the project is on the watchlist (filled automatically, or listed by hand), it is named in the claim, and the figure is exact

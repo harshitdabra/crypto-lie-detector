@@ -1,1 +1,1 @@
-"""Crypto Lie Detector backend."""
+"""Crypto Claim Check backend."""

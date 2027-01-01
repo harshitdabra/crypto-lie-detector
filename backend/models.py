@@ -23,7 +23,7 @@ METRIC_REF_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,79}$")
 Metric = Literal[
     "manual", "erc20_total_supply", "erc20_balance", "erc20_cap",
     "native_balance", "spl_total_supply", "spl_balance", "tvl_usd",
-    "fees_usd", "revenue_usd", "dex_volume_usd",
+    "fees_usd", "revenue_usd", "dex_volume_usd", "listed_circulating",
 ]
 Bound = Literal["about", "at_least", "at_most"]
 Origin = Literal["manual", "auto"]

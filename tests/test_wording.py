@@ -86,6 +86,6 @@ def test_intent_check_leaves_plain_words(text):
 def test_site_copy_is_clean():
     for rel in ("public/index.html", "public/assets/app.js", "README.md"):
         text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
-        # the site name is the one place these words may appear
-        text = text.replace("Crypto Lie Detector", "").replace("crypto-lie-detector", "")
+        # the web address keeps its old name
+        text = text.replace("crypto-lie-detector", "")
         assert find_blocked_words(text) == [], (rel, find_blocked_words(text))

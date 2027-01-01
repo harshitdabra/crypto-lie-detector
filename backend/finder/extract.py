@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-KINDS = ("total_supply", "max_supply", "total_burned", "treasury", "tvl", "fees", "revenue", "volume")
+KINDS = ("total_supply", "max_supply", "circulating_supply", "total_burned", "treasury", "tvl", "fees", "revenue", "volume")
 
 UNIT_MULT = {
     "thousand": 1e3, "k": 1e3,
@@ -48,6 +48,9 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("total_supply", re.compile(
         r"(?i:\b(?:total\s+supply|fixed\s+(?:total\s+)?supply)\s+(?:of|is|at|stands\s+at|now\s+at|of\s+just)?\s*)"
         + _QUAL + _NUM + f"(?:{_SYM})?")),
+    ("circulating_supply", re.compile(
+        r"(?i:\bcirculating\s+supply\s+(?:of|is|at|stands\s+at|now\s+at|has\s+reached|reached|rose\s+to|"
+        r"grew\s+to|fell\s+to|dropped\s+to)?\s*)" + _QUAL + _NUM + f"(?:{_SYM})?")),
     ("total_burned", re.compile(
         r"(?i:\b(?:burn(?:ed|t)|destroyed)\s+(?:a\s+total\s+of|in\s+total)\s*)" + _QUAL + _NUM + f"(?:{_SYM})?")),
     ("total_burned", re.compile(

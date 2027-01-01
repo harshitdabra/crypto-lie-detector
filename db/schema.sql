@@ -1,4 +1,4 @@
--- Crypto Lie Detector schema (PostgreSQL).
+-- Crypto Claim Check schema (PostgreSQL).
 -- Run once: python scripts/init_db.py  (or paste into your database console).
 -- Safe to run again: every statement uses IF NOT EXISTS.
 
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS claims (
                      CONSTRAINT claims_metric_check CHECK (metric IN (
                          'manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap',
                          'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd',
-                         'fees_usd', 'revenue_usd', 'dex_volume_usd')),
+                         'fees_usd', 'revenue_usd', 'dex_volume_usd', 'listed_circulating')),
     metric_ref       TEXT,                          -- extra reference for a metric, for example a protocol name for TVL
     metric_label     TEXT NOT NULL,                 -- plain words, for example "Tokens held in treasury"
     metric_unit      TEXT NOT NULL DEFAULT '',
