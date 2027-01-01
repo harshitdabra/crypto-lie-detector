@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from ..config import Settings, claim_feeds, load_settings
+from ..config import Settings, claim_feeds, holder_api_for, load_settings
 from ..measure import tvl as tvl_reader
 from ..autopublish import needs_second_reading
 from ..measure.dispatch import NotMeasurable, Readers, measure
@@ -114,6 +114,8 @@ class RunReport:
             "official_posts": self.official_posts, "claims_spotted": self.candidates, "claims_saved": self.stored,
         }
     watch_failed: int = 0
+    holders_read: int = 0
+    holders_asked: int = 0
     findings: list = field(default_factory=list)
     items: int = 0
     candidates: int = 0
@@ -143,6 +145,7 @@ class RunReport:
             f"official forums read (staff posts only): {self.official_forums}",
             f"recent official posts: {self.official_posts}",
             f"token watch reads that failed: {self.watch_failed}",
+            f"top 10 holder shares read on EVM chains: {self.holders_read} of {self.holders_asked}",
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -414,4 +417,7 @@ def watch_rows(findings: list, settings: Settings, readers: Readers, today: date
     else:
         results = [one(i) for i in items]
     report.watch_failed = sum(1 for r in results if r is None)
+    evm = [r for r in results if r is not None and holder_api_for(r["chain"])]
+    report.holders_asked = len(evm)
+    report.holders_read = sum(1 for r in evm if r.get("top10_pct") is not None)
     return [r for r in results if r is not None]
