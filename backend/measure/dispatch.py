@@ -29,6 +29,7 @@ ONCHAIN = "onchain"
 @dataclass
 class Readers:
     rpc: Transport = evm._http_transport
+    logs: Transport = evm.logs_transport
     http: GetBytes = get_bytes
 
 

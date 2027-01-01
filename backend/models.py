@@ -366,6 +366,12 @@ class SupplyRow(_Strict):
         return self
 
 
+class TopHolder(_Strict):
+    address: str = Field(pattern=r"^0x[0-9a-f]{40}$")
+    pct: float = Field(ge=0, le=100)
+    kind: Literal["contract", "wallet", "unknown"]
+
+
 class WatchRow(_Strict):
     symbol: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=120)
@@ -381,6 +387,24 @@ class WatchRow(_Strict):
     link: str = Field(default="", max_length=2000)
     checked_on: str
     market: Market | None = None
+    top_holders: list[TopHolder] = Field(default_factory=list, max_length=10)
+    holders_as_of: str = Field(default="", max_length=25)
+    holders_block: int | None = Field(default=None, ge=0)
+    holders_note: str = Field(default="", max_length=300)
+
+    @field_validator("holders_as_of")
+    @classmethod
+    def _as_of(cls, v: str) -> str:
+        if v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", v):
+            raise ValueError("holders_as_of must look like 2027-01-02T05:20:00Z")
+        return v
+
+    @field_validator("holders_note")
+    @classmethod
+    def _note(cls, v: str) -> str:
+        if any(ord(ch) < 32 for ch in v) or "<" in v or ">" in v:
+            raise ValueError("plain text only")
+        return v
 
     @field_validator("symbol", "name")
     @classmethod

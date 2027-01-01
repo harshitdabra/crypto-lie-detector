@@ -562,7 +562,8 @@ class ClaimRepository:
 
     # -- token watch ---------------------------------------------------------------
     WATCH_COLUMNS = ("symbol", "name", "chain", "token_address", "can_mint", "can_pause", "can_block",
-                     "upgradeable", "controller", "controller_address", "top10_pct", "link", "checked_on", "market")
+                     "upgradeable", "controller", "controller_address", "top10_pct", "link", "checked_on", "market",
+                     "top_holders", "holders_as_of", "holders_block", "holders_note")
 
     def save_watch(self, rows: list[dict[str, Any]], replace: bool) -> int:
         cols = self.WATCH_COLUMNS
@@ -572,18 +573,27 @@ class ClaimRepository:
             if replace:
                 self.db.run(conn, "DELETE FROM token_watch")
             for r in rows:
-                self.db.run(conn, sql, {**{c: r.get(c) for c in cols}, "market": _market_json(r.get("market"))})
+                self.db.run(conn, sql, {**{c: r.get(c) for c in cols}, "market": _market_json(r.get("market")),
+                                        "top_holders": json.dumps(r.get("top_holders") or []),
+                                        "holders_as_of": r.get("holders_as_of") or "",
+                                        "holders_note": r.get("holders_note") or ""})
         return len(rows)
 
     def list_watch(self) -> list[dict[str, Any]]:
         rows = self.db.fetch_all(
             "SELECT symbol, name, chain, token_address, can_mint, can_pause, can_block, upgradeable, controller, "
-            "controller_address, top10_pct, link, checked_on, market FROM token_watch ORDER BY name, chain LIMIT 3000"
+            "controller_address, top10_pct, link, checked_on, market, top_holders, holders_as_of, holders_block, "
+            "holders_note FROM token_watch ORDER BY name, chain LIMIT 3000"
         )
         for r in rows:
             for col in ("can_mint", "can_pause", "can_block", "upgradeable"):
                 r[col] = bool(r[col])
             r["market"] = _market_load(r.get("market"))
+            try:
+                holders = json.loads(r.get("top_holders") or "[]")
+            except (TypeError, json.JSONDecodeError):
+                holders = []
+            r["top_holders"] = holders if isinstance(holders, list) else []
         return rows
 
     # -- daily run summary -----------------------------------------------------------

@@ -117,5 +117,5 @@ def _no_public_endpoints(monkeypatch):
     monkeypatch.setenv("PUBLIC_FEED_DEFAULTS", "0")
     monkeypatch.setenv("READ_FULL_STORIES", "0")
     monkeypatch.setenv("OFFICIAL_SOURCE_COINS", "0")
-    monkeypatch.setenv("HOLDER_LISTS", "0")
+    monkeypatch.setenv("HOLDER_SCAN_MINUTES", "0")
     monkeypatch.setenv("LIST_PAUSE_SECONDS", "0")

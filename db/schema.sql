@@ -99,7 +99,11 @@ CREATE TABLE IF NOT EXISTS token_watch (
     top10_pct          DOUBLE PRECISION,
     link               TEXT NOT NULL DEFAULT '',
     checked_on         TEXT NOT NULL,
-    market             TEXT NOT NULL DEFAULT '{}'
+    market             TEXT NOT NULL DEFAULT '{}',
+    top_holders        TEXT NOT NULL DEFAULT '[]',
+    holders_as_of      TEXT NOT NULL DEFAULT '',
+    holders_block      BIGINT,
+    holders_note       TEXT NOT NULL DEFAULT ''
 );
 
 -- Counts from the latest daily run, shown on the home page. No names, only numbers.

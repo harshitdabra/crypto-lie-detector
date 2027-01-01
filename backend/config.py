@@ -51,24 +51,6 @@ DEFAULT_RPC_URLS = {
     "solana": ("https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"),
     "tron": ("https://api.trongrid.io/jsonrpc", "https://tron-rpc.publicnode.com/jsonrpc"),
 }
-# Public explorers that list a token's largest holders. Only the list of addresses is taken from them;
-# every balance is then read on-chain. Off unless HOLDER_LISTS=1, because they turn away requests from
-# the daily run without a key.
-DEFAULT_HOLDER_APIS = {
-    "ethereum": "https://eth.blockscout.com",
-    "base": "https://base.blockscout.com",
-    "optimism": "https://optimism.blockscout.com",
-    "arbitrum": "https://arbitrum.blockscout.com",
-    "polygon": "https://polygon.blockscout.com",
-}
-
-
-def holder_api_for(chain: str) -> str | None:
-    if os.environ.get("HOLDER_LISTS", "0").strip() != "1":
-        return None
-    return DEFAULT_HOLDER_APIS.get(chain)
-
-
 # Public pages for an address, used as the "View contract" link.
 DEFAULT_EXPLORER_URLS = {
     "ethereum": "https://etherscan.io/address/{address}",

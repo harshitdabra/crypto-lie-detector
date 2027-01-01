@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from ..config import Settings, claim_feeds, holder_api_for, load_settings
+from ..config import Settings, claim_feeds, load_settings
 from ..measure import tvl as tvl_reader
 from ..autopublish import needs_second_reading
 from ..measure.dispatch import NotMeasurable, Readers, measure
@@ -31,7 +31,7 @@ from ..models import ClaimCreate
 from ..net import FetchError, get_json
 from concurrent.futures import ThreadPoolExecutor
 
-from . import autolist, official, powers, supply
+from . import autolist, holders, official, powers, supply
 from .extract import extract
 from .feeds import fetch_recent, with_story
 from .pipeline import build
@@ -113,10 +113,8 @@ class RunReport:
             "stories_read": self.items, "official_sites": self.official_sites,
             "official_posts": self.official_posts, "claims_spotted": self.candidates, "claims_saved": self.stored,
         }
+    holder_lines: list[str] = field(default_factory=list)
     watch_failed: int = 0
-    holders_read: int = 0
-    holders_asked: int = 0
-    holder_errors: Counter = field(default_factory=Counter)
     findings: list = field(default_factory=list)
     items: int = 0
     candidates: int = 0
@@ -146,8 +144,7 @@ class RunReport:
             f"official forums read (staff posts only): {self.official_forums}",
             f"recent official posts: {self.official_posts}",
             f"token watch reads that failed: {self.watch_failed}",
-            f"top 10 holder shares read on EVM chains: {self.holders_read} of {self.holders_asked}",
-            *(f"top 10 holders not read ({why}): {n}" for why, n in sorted(self.holder_errors.items())),
+            *self.holder_lines,
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -290,6 +287,10 @@ def run(
             markets = supply.market_index(top_rows)
             supply.with_market(rows, markets)
             supply.with_market(watch, markets)
+            minutes = float(os.environ.get("HOLDER_SCAN_MINUTES", "20") or 0)
+            if minutes > 0 and watch:
+                state_dir = Path(os.environ.get("HOLDER_STATE_DIR", "") or ROOT / ".holder-index")
+                report.holder_lines = holders.update(watch, settings, readers, state_dir, minutes * 60, now).lines()
             report.can_mint = sum(1 for w in watch if w.get("can_mint"))
             report.one_wallet = sum(1 for w in watch if w.get("controller") == "wallet" and w.get("chain") != "solana")
             if api is not None:
@@ -409,8 +410,6 @@ def watch_rows(findings: list, settings: Settings, readers: Readers, today: date
         except Exception:
             return None
         link = next((c.get("link") for c in f.contracts if c.get("link")), "") or ""
-        if p.holder_error:
-            report.holder_errors[p.holder_error] += 1
         return {"symbol": f.symbol[:20], "name": f.name[:120], "chain": chain, "token_address": token,
                 **p.as_dict(), "link": link, "checked_on": today.isoformat()}
 
@@ -421,7 +420,4 @@ def watch_rows(findings: list, settings: Settings, readers: Readers, today: date
     else:
         results = [one(i) for i in items]
     report.watch_failed = sum(1 for r in results if r is None)
-    evm = [r for r in results if r is not None and holder_api_for(r["chain"])]
-    report.holders_asked = len(evm)
-    report.holders_read = sum(1 for r in evm if r.get("top10_pct") is not None)
     return [r for r in results if r is not None]

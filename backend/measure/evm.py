@@ -30,6 +30,18 @@ Transport = Callable[[str, dict, float], dict]
 
 
 def _http_transport(url: str, payload: dict, timeout: float) -> dict:
+    return _post(url, payload, timeout, MAX_RESPONSE_BYTES)
+
+
+# A page of transfer records can be several megabytes.
+MAX_LOGS_BYTES = 40_000_000
+
+
+def logs_transport(url: str, payload: dict, timeout: float) -> dict:
+    return _post(url, payload, timeout, MAX_LOGS_BYTES)
+
+
+def _post(url: str, payload: dict, timeout: float, max_bytes: int) -> dict:
     if not url.startswith("https://"):
         raise MeasureError("RPC endpoint must use https")
     body = json.dumps(payload).encode("utf-8")
@@ -38,10 +50,10 @@ def _http_transport(url: str, payload: dict, timeout: float) -> dict:
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (https enforced above)
-            raw = resp.read(MAX_RESPONSE_BYTES + 1)
-    except (urllib.error.URLError, TimeoutError) as exc:
+            raw = resp.read(max_bytes + 1)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise MeasureError("RPC request failed") from exc
-    if len(raw) > MAX_RESPONSE_BYTES:
+    if len(raw) > max_bytes:
         raise MeasureError("RPC response too large")
     try:
         return json.loads(raw)

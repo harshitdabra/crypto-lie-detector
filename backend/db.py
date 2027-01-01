@@ -121,6 +121,12 @@ class Database:
         ("confirm_value", "DOUBLE PRECISION"),
         ("confirm_at", "TEXT"),
     )
+    _WATCH_COLUMNS = (
+        ("top_holders", "TEXT NOT NULL DEFAULT '[]'"),
+        ("holders_as_of", "TEXT NOT NULL DEFAULT ''"),
+        ("holders_block", "BIGINT"),
+        ("holders_note", "TEXT NOT NULL DEFAULT ''"),
+    )
     _METRIC_CHECK = (
         "CHECK (metric IN ('manual', 'erc20_total_supply', 'erc20_balance', 'erc20_cap', "
         "'native_balance', 'spl_total_supply', 'spl_balance', 'tvl_usd', "
@@ -132,6 +138,8 @@ class Database:
             conn.execute("ALTER TABLE supply_checks ADD COLUMN IF NOT EXISTS contracts TEXT NOT NULL DEFAULT '[]'")
             conn.execute("ALTER TABLE supply_checks ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT '{}'")
             conn.execute("ALTER TABLE token_watch ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT '{}'")
+            for name, ddl in self._WATCH_COLUMNS:
+                conn.execute(f"ALTER TABLE token_watch ADD COLUMN IF NOT EXISTS {name} {ddl}")
             conn.execute("ALTER TABLE correction_requests ADD COLUMN IF NOT EXISTS page TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE correction_requests ALTER COLUMN claim_id DROP NOT NULL")
             for name, ddl in self._ADDED_COLUMNS:
@@ -154,6 +162,9 @@ class Database:
             watch_cols = {r[1] for r in conn.execute("PRAGMA table_info(token_watch)").fetchall()}
             if "market" not in watch_cols:
                 conn.execute("ALTER TABLE token_watch ADD COLUMN market TEXT NOT NULL DEFAULT '{}'")
+            for name, ddl in self._WATCH_COLUMNS:
+                if name not in watch_cols:
+                    conn.execute(f"ALTER TABLE token_watch ADD COLUMN {name} {ddl}")
             have = {r[1] for r in conn.execute("PRAGMA table_info(claims)").fetchall()}
             for name, ddl in self._ADDED_COLUMNS:
                 if name not in have:

@@ -45,7 +45,7 @@ jobs:
   find:
     name: Find and queue claims
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +57,16 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: Install
         run: pip install -r requirements.txt
+      # Largest holders are added up from each token's transfer records. That work is kept between runs
+      # in the free workflow cache, so each run only reads what is new.
+      - name: Restore holder records
+        uses: actions/cache/restore@v4
+        with:
+          path: .holder-index
+          key: holder-index-${{ github.run_id }}
+          restore-keys: holder-index-
       - name: Run
+        id: run
         env:
           CLD_API_URL: ${{ secrets.CLD_API_URL }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
@@ -79,11 +88,13 @@ jobs:
           EXPLORER_URL_TRON: ${{ secrets.EXPLORER_URL_TRON }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
           SURVEY: ${{ inputs.survey && '1' || '0' }}
+          HOLDER_STATE_DIR: ${{ github.workspace }}/.holder-index
         run: |
           if [ "$GITHUB_EVENT_NAME" = "schedule" ] && python scripts/ran_today.py; then
             echo "Today's run already finished."
             exit 0
           fi
+          echo "worked=1" >> "$GITHUB_OUTPUT"
           if [ "$SURVEY" = "1" ]; then
             python scripts/auto_run.py --dry-run --survey "$RUNNER_TEMP/survey.json"
           elif [ "$DRY_RUN" = "1" ]; then
@@ -91,6 +102,12 @@ jobs:
           else
             python scripts/auto_run.py
           fi
+      - name: Save holder records
+        if: ${{ always() && steps.run.outputs.worked == '1' && hashFiles('.holder-index/**') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .holder-index
+          key: holder-index-${{ github.run_id }}
       - name: Keep survey results
         if: ${{ inputs.survey }}
         uses: actions/upload-artifact@v4
