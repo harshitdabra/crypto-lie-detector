@@ -51,8 +51,9 @@ DEFAULT_RPC_URLS = {
     "solana": ("https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"),
     "tron": ("https://api.trongrid.io/jsonrpc", "https://tron-rpc.publicnode.com/jsonrpc"),
 }
-# Free public explorers that list a token's largest holders with no account or key. Only the list of
-# addresses is taken from them; every balance is then read on-chain. HOLDER_LISTS=0 turns this off.
+# Public explorers that list a token's largest holders. Only the list of addresses is taken from them;
+# every balance is then read on-chain. Off unless HOLDER_LISTS=1, because they turn away requests from
+# the daily run without a key.
 DEFAULT_HOLDER_APIS = {
     "ethereum": "https://eth.blockscout.com",
     "base": "https://base.blockscout.com",
@@ -63,7 +64,7 @@ DEFAULT_HOLDER_APIS = {
 
 
 def holder_api_for(chain: str) -> str | None:
-    if os.environ.get("HOLDER_LISTS", "1").strip() == "0":
+    if os.environ.get("HOLDER_LISTS", "0").strip() != "1":
         return None
     return DEFAULT_HOLDER_APIS.get(chain)
 
