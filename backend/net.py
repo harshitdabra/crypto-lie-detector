@@ -28,6 +28,8 @@ def get_bytes(url: str, timeout: float, max_bytes: int) -> bytes:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (https enforced above)
             raw = resp.read(max_bytes + 1)
+    except urllib.error.HTTPError as exc:
+        raise FetchError(f"request answered {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise FetchError("request failed") from exc
     if len(raw) > max_bytes:

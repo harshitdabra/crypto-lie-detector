@@ -47,6 +47,7 @@ class Powers:
     controller_address: str = ""
     top10_pct: float | None = None
     notes: list[str] = field(default_factory=list)
+    holder_error: str = ""  # why the largest holders couldn't be read, for the run log
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -144,8 +145,9 @@ def evm_powers(settings: Settings, readers: Readers, chain: str, token: str) -> 
     if chain != "tron":
         try:
             p.top10_pct = evm_top10(settings, readers, chain, address)
-        except MeasureError:
+        except MeasureError as exc:
             p.notes.append("largest holders could not be read")
+            p.holder_error = str(exc)[:60]
     return p
 
 
@@ -169,7 +171,7 @@ def evm_top10(settings: Settings, readers: Readers, chain: str, token: str) -> f
     try:
         data = get_json(f"{base}/api/v2/tokens/{token}/holders", 20.0, 3_000_000, readers.http)
     except FetchError as exc:
-        raise MeasureError("holder list failed") from exc
+        raise MeasureError(f"holder list: {exc}") from exc
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list) or not items:
         raise MeasureError("empty holder list")

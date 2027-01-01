@@ -116,6 +116,7 @@ class RunReport:
     watch_failed: int = 0
     holders_read: int = 0
     holders_asked: int = 0
+    holder_errors: Counter = field(default_factory=Counter)
     findings: list = field(default_factory=list)
     items: int = 0
     candidates: int = 0
@@ -146,6 +147,7 @@ class RunReport:
             f"recent official posts: {self.official_posts}",
             f"token watch reads that failed: {self.watch_failed}",
             f"top 10 holder shares read on EVM chains: {self.holders_read} of {self.holders_asked}",
+            *(f"top 10 holders not read ({why}): {n}" for why, n in sorted(self.holder_errors.items())),
             f"recent items: {self.items}",
             f"testable claims spotted: {self.candidates}",
             f"new claims saved: {self.stored}",
@@ -407,6 +409,8 @@ def watch_rows(findings: list, settings: Settings, readers: Readers, today: date
         except Exception:
             return None
         link = next((c.get("link") for c in f.contracts if c.get("link")), "") or ""
+        if p.holder_error:
+            report.holder_errors[p.holder_error] += 1
         return {"symbol": f.symbol[:20], "name": f.name[:120], "chain": chain, "token_address": token,
                 **p.as_dict(), "link": link, "checked_on": today.isoformat()}
 
