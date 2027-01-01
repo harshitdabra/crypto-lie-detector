@@ -27,7 +27,7 @@ from ..config import Settings
 from ..measure.dispatch import Readers
 from ..measure.evm import SEL_BALANCE_OF, SEL_TOTAL_SUPPLY, MeasureError
 
-TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"  # secret-scan: allow (public event topic, keccak of Transfer(address,address,uint256))
 ZERO = "0x" + "0" * 40
 BURN = frozenset({ZERO, "0x000000000000000000000000000000000000dead"})
 CHAINS = ("ethereum", "bsc", "base", "arbitrum", "polygon", "optimism", "avalanche")
